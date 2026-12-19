@@ -1,0 +1,68 @@
+:root {
+  --color-bg-arena: #090D16;
+  --color-bg-surface: #111827;
+  --color-bg-elevated: #172033;
+  --color-border-subtle: rgba(148, 163, 184, 0.16);
+  --color-border-strong: rgba(148, 163, 184, 0.3);
+  --color-brand-red: #EF4444;
+  --color-brand-red-dark: #DC2626;
+  --color-gold: #F59E0B;
+  --color-cyan: #06B6D4;
+  --color-emerald: #10B981;
+  --color-text-primary: #F8FAFC;
+  --color-text-muted: #94A3B8;
+  --font-display: 'Barlow Condensed', system-ui, -apple-system, sans-serif;
+  --font-body: 'Barlow', system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-bg-arena);
+    color: var(--color-text-primary);
+    font-family: var(--font-body);
+    min-height: 100%;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    outline-color: var(--color-brand-red);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-card {
+  background: linear-gradient(180deg, rgba(23, 32, 51, 0.92) 0%, rgba(17, 24, 39, 0.96) 100%);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.arena-glow-red {
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.25), 0 18px 40px -16px rgba(239, 68, 68, 0.35);
+}
+
+.arena-glow-cyan {
+  box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.25), 0 18px 40px -16px rgba(6, 182, 212, 0.35);
+}
+
+.arena-glow-gold {
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25), 0 18px 40px -16px rgba(245, 158, 11, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

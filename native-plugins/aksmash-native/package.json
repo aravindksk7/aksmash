@@ -1,0 +1,21 @@
+{
+  "name": "aksmash-native",
+  "version": "1.0.0",
+  "description": "Local Capacitor iOS plugin for AKSmash 240fps AVFoundation camera tracking and dual-role CoreBluetooth telemetry",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "src/",
+    "ios/",
+    "AksmashNative.podspec",
+    "Package.swift"
+  ],
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    }
+  },
+  "peerDependencies": {
+    "@capacitor/core": "^7.0.0"
+  }
+}

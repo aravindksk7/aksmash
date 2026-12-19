@@ -1,0 +1,66 @@
+name: Build AKSmash iOS IPA (Unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests (parallel)
+        run: npm test
+
+      - name: Typecheck & build web bundle
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Sync Capacitor iOS project
+        run: npx cap sync ios
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios/App
+        run: pod install
+
+      - name: Build unsigned Release .app
+        working-directory: ios/App
+        run: |
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+      - name: Package AKSmash-unsigned.ipa
+        run: |
+          rm -rf Payload AKSmash-unsigned.ipa
+          mkdir -p Payload
+          cp -R ios/App/build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -r AKSmash-unsigned.ipa Payload
+
+      - name: Upload AKSmash-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AKSmash-unsigned-ipa
+          path: AKSmash-unsigned.ipa
+          retention-days: 30

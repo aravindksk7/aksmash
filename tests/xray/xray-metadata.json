@@ -1,0 +1,141 @@
+{
+  "projectKey": "AKS",
+  "testPlanKey": "AKS-TP-1",
+  "testExecutionKey": "AKS-TE-1",
+  "application": "AKSmash",
+  "bundleId": "com.aksmash.tracker",
+  "xrayTests": [
+    {
+      "testKey": "AKS-1",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/calibration.test.ts",
+      "bdd": {
+        "given": "3-point ITTF table edge and net top coordinates",
+        "when": "computeCalibration and pixelToTableMeters execute",
+        "then": "pixelsPerMeter, tilt compensation, and invalid edge warnings are accurate"
+      }
+    },
+    {
+      "testKey": "AKS-2",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/ballPhysics.test.ts",
+      "bdd": {
+        "given": "Multi-frame ball trajectory coordinates",
+        "when": "computeSpeedMetrics runs",
+        "then": "km/h, mph, launch angle, and net clearance are recovered accurately"
+      }
+    },
+    {
+      "testKey": "AKS-3",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/ballPhysics.test.ts",
+      "bdd": {
+        "given": "Rotating Spinsight-style 16-dot pattern at 240fps",
+        "when": "estimateSpinFromSamples runs",
+        "then": "topspin, backspin, sidespin, and no-spin rps are recovered within ±5%"
+      }
+    },
+    {
+      "testKey": "AKS-4",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/bleCodec.test.ts",
+      "bdd": {
+        "given": "AKSmash ShotTelemetry and RemoteCommand payloads",
+        "when": "encoded to 20-byte Big-Endian binary packets with CRC-8",
+        "then": "valid packets round-trip losslessly and corrupted packets throw"
+      }
+    },
+    {
+      "testKey": "AKS-5",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/frameTracker.test.ts",
+      "bdd": {
+        "given": "Synthetic RGBA frames of a white 40mm dotted table tennis ball",
+        "when": "processFrameSequence tracks ball and interior dark dots",
+        "then": "recovered speed and spin match ground truth within ±10%"
+      }
+    },
+    {
+      "testKey": "AKS-6",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/sessionStore.test.ts",
+      "bdd": {
+        "given": "Recorded session shots and active drill target",
+        "when": "stats, target evaluation, CSV/JSON export, and voice formatting run",
+        "then": "results match expected club coaching metrics"
+      }
+    },
+    {
+      "testKey": "AKS-7",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/aksmashBridge.test.ts",
+      "bdd": {
+        "given": "Camera peripheral and Display central web transports",
+        "when": "paired over BroadcastChannel binary codec",
+        "then": "shots and remote commands sync and CRC errors are dropped"
+      }
+    },
+    {
+      "testKey": "AKS-8",
+      "type": "Cucumber/Playwright",
+      "suite": "playwright",
+      "file": "tests/e2e/aksmash-core.spec.ts",
+      "bdd": {
+        "given": "User opens AKSmash home screen",
+        "when": "page finishes rendering",
+        "then": "AKSmash branding, YouTube logo, and all 3 mode cards are visible and functional"
+      }
+    },
+    {
+      "testKey": "AKS-9",
+      "type": "Cucumber/Playwright",
+      "suite": "playwright",
+      "file": "tests/e2e/aksmash-core.spec.ts",
+      "bdd": {
+        "given": "iPad Live Club Meter viewport (1024x768)",
+        "when": "simulated shots are triggered and unit/drill/export controls toggled",
+        "then": "Speed, Spin, Power, SpinAxisDial, streak, and exports update accurately"
+      }
+    },
+    {
+      "testKey": "AKS-10",
+      "type": "Cucumber/Playwright",
+      "suite": "playwright",
+      "file": "tests/e2e/aksmash-core.spec.ts",
+      "bdd": {
+        "given": "iPhone Camera Sensor viewport (393x852)",
+        "when": "user calibrates table markers, tunes FPS/shutter, and starts capture",
+        "then": "calibration px/m readout updates and broadcast button sends packets"
+      }
+    },
+    {
+      "testKey": "AKS-11",
+      "type": "Cucumber/Playwright",
+      "suite": "playwright",
+      "file": "tests/e2e/aksmash-two-device-sync.spec.ts",
+      "bdd": {
+        "given": "Two parallel pages in Camera mode and Display mode",
+        "when": "Camera advertises, Display scans/connects, and Camera broadcasts a shot",
+        "then": "Display updates live via 20-byte CRC-8 packet and remote Reset clears both"
+      }
+    },
+    {
+      "testKey": "AKS-12",
+      "type": "Cucumber/Playwright",
+      "suite": "playwright",
+      "file": "tests/e2e/aksmash-lab-and-responsive.spec.ts",
+      "bdd": {
+        "given": "Physics & Video Lab screen",
+        "when": "user runs synthetic pixel tracker and corrupts a BLE packet byte",
+        "then": "accuracy error table renders and CRC-8 mismatch alert triggers"
+      }
+    }
+  ]
+}

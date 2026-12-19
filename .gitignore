@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+.DS_Store
+*.ipa
+*.xcarchive
+*.log
+ios/App/Pods/
+ios/App/build/

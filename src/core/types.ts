@@ -1,0 +1,111 @@
+export type DeviceRole = 'camera' | 'display';
+
+export type SpinType = 'topspin' | 'backspin' | 'sidespin' | 'mixed' | 'no-spin';
+
+export type SpeedUnit = 'kmh' | 'mph';
+
+export type Point2D = {
+  x: number;
+  y: number;
+};
+
+export type CalibrationPoints = {
+  leftEdge: Point2D;
+  netTop: Point2D;
+  rightEdge: Point2D;
+  frameWidth: number;
+  frameHeight: number;
+};
+
+export type CalibrationProfile = {
+  pixelsPerMeter: number;
+  tableYpx: number;
+  netXpx: number;
+  netTopYpx: number;
+  tiltAngleRad: number;
+  ballRadiusPx: number;
+  isValid: boolean;
+  warnings: string[];
+};
+
+export type BallFrameSample = {
+  timestampMs: number;
+  xPx: number;
+  yPx: number;
+  radiusPx: number;
+  dots: Point2D[];
+};
+
+export type ShotSource = 'native-ble' | 'native-camera' | 'web-simulator' | 'video-lab';
+
+export type ShotTelemetry = {
+  id: string;
+  timestampMs: number;
+  speedKmh: number;
+  speedMph: number;
+  spinRps: number;
+  spinAxisDeg: number;
+  spinType: SpinType;
+  powerScore: number;
+  spinEffect: number;
+  energyMj: number;
+  launchAngleDeg: number;
+  netClearanceCm: number;
+  confidence: number;
+  fps: number;
+  source: ShotSource;
+};
+
+export type DrillTarget = {
+  enabled: boolean;
+  minSpeedKmh: number;
+  minSpinRps: number;
+  requiredSpinType: SpinType | 'any';
+};
+
+export type BleConnectionState =
+  | 'idle'
+  | 'advertising'
+  | 'scanning'
+  | 'connecting'
+  | 'connected'
+  | 'disconnected'
+  | 'error';
+
+export type RemoteCommand = 'START_CAPTURE' | 'STOP_CAPTURE' | 'RESET_SESSION' | 'PING';
+
+export type CameraCapabilities = {
+  maxFps: number;
+  supportedResolutions: string[];
+  deviceModel: string;
+  hasManualShutter: boolean;
+  isNative: boolean;
+};
+
+export type SensorStatus = {
+  capturing: boolean;
+  actualFps: number;
+  shutterDenominator: number;
+  trackingState: 'idle' | 'searching' | 'tracking' | 'cooldown';
+  ballMarkingsMode: 'spinsight-dotted' | 'standard-plain';
+};
+
+export type SessionStats = {
+  count: number;
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  avgSpinRps: number;
+  maxSpinRps: number;
+  avgPowerScore: number;
+  maxPowerScore: number;
+  topspinCount: number;
+  backspinCount: number;
+  sidespinCount: number;
+  mixedCount: number;
+  noSpinCount: number;
+};
+
+export type DrillEvaluation = {
+  passed: boolean;
+  reasons: string[];
+};
