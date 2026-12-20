@@ -58,6 +58,10 @@ type DisplayViewProps = {
 
 const HISTORY_ROWS = 100;
 
+/** Small iOS toolbar control: subtle fill, coloured glyph/label. */
+const TOOLBAR_BTN =
+  'flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-[11px] bg-[var(--color-fill-secondary)] px-3 text-[13px] font-semibold transition hover:bg-[var(--color-fill-tertiary)]';
+
 export function DisplayView({
   shots,
   latestShot,
@@ -123,16 +127,16 @@ export function DisplayView({
   ];
 
   return (
-    <main className="mx-auto flex max-w-7xl flex-col gap-5 px-4 py-5">
-      {/* Top BLE & Remote Control Bar */}
-      <section className="arena-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+    <main className="mx-auto flex max-w-7xl flex-col gap-5 px-4 py-5 pb-[max(env(safe-area-inset-bottom),1.25rem)]">
+      {/* BLE & remote control bar */}
+      <section className="arena-card flex flex-wrap items-center justify-between gap-3 rounded-[16px] px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           {bleState !== 'connected' && bleState !== 'connecting' ? (
             <button
               type="button"
               onClick={onScan}
               data-testid="ble-scan-btn"
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-cyan-600 px-4 text-sm font-bold text-white transition hover:bg-cyan-500 focus-visible:outline-2 focus-visible:outline-cyan-400"
+              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[#007AFF] px-4 text-[15px] font-semibold text-white transition hover:bg-[#0062CC] focus-visible:outline-2 focus-visible:outline-[#007AFF]"
             >
               <Bluetooth className="h-4 w-4" aria-hidden="true" />
               {bleState === 'scanning' ? 'Scanning…' : 'Scan for iPhone Camera'}
@@ -142,9 +146,9 @@ export function DisplayView({
               type="button"
               onClick={onDisconnect}
               data-testid="ble-disconnect-btn"
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-600 bg-slate-800 px-4 text-sm font-semibold text-slate-200 transition hover:bg-slate-700"
+              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[var(--color-fill-secondary)] px-4 text-[15px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)]"
             >
-              <BluetoothOff className="h-4 w-4 text-red-400" aria-hidden="true" />
+              <BluetoothOff className="h-4 w-4 text-[var(--color-brand-red)]" aria-hidden="true" />
               {bleState === 'connecting' ? 'Cancel Connecting' : `Disconnect ${peerName ?? 'AKSmash-Cam'}`}
             </button>
           )}
@@ -156,7 +160,7 @@ export function DisplayView({
                 type="button"
                 onClick={() => onConnect(dev.id)}
                 data-testid={`ble-connect-${dev.id}`}
-                className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-600/20 px-3 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-600/30"
+                className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[#34C759]/15 px-3 text-[15px] font-semibold text-[#248A3D] transition hover:bg-[#34C759]/25"
               >
                 Connect {dev.name} ({dev.rssi} dBm)
               </button>
@@ -165,12 +169,12 @@ export function DisplayView({
           {cameraStatus && (
             <span
               data-testid="camera-status"
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
+              className={`rounded-full px-2.5 py-1 text-[13px] font-semibold ${
                 cameraStatus.trackingState === 'error'
-                  ? 'bg-red-500/15 text-red-300'
+                  ? 'bg-[#FF3B30]/15 text-[#D70015]'
                   : cameraStatus.capturing
-                    ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'bg-slate-800 text-slate-300'
+                    ? 'bg-[#34C759]/15 text-[#248A3D]'
+                    : 'bg-[var(--color-fill-secondary)] text-[var(--color-text-secondary)]'
               }`}
             >
               {cameraStatus.trackingState === 'error'
@@ -184,7 +188,7 @@ export function DisplayView({
           )}
 
           {bleErrors > 0 && (
-            <span className="rounded-lg bg-red-500/15 px-2.5 py-1 text-xs font-semibold text-red-300">
+            <span className="rounded-full bg-[#FF3B30]/15 px-2.5 py-1 text-[13px] font-semibold text-[#D70015]">
               CRC Drops: {bleErrors}
             </span>
           )}
@@ -195,7 +199,7 @@ export function DisplayView({
             type="button"
             onClick={() => onSendCommand('START_CAPTURE')}
             data-testid="remote-start-btn"
-            className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase tracking-wider text-emerald-300 transition hover:bg-slate-700"
+            className={`${TOOLBAR_BTN} text-[#248A3D]`}
           >
             <Play className="h-3.5 w-3.5" aria-hidden="true" />
             Remote Start
@@ -204,7 +208,7 @@ export function DisplayView({
             type="button"
             onClick={() => onSendCommand('STOP_CAPTURE')}
             data-testid="remote-stop-btn"
-            className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase tracking-wider text-amber-300 transition hover:bg-slate-700"
+            className={`${TOOLBAR_BTN} text-[#C76E00]`}
           >
             <Square className="h-3.5 w-3.5" aria-hidden="true" />
             Remote Stop
@@ -213,7 +217,7 @@ export function DisplayView({
             type="button"
             onClick={handleReset}
             data-testid="reset-session-btn"
-            className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase tracking-wider text-red-300 transition hover:bg-slate-700"
+            className={`${TOOLBAR_BTN} text-[var(--color-brand-red)]`}
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             Reset Session
@@ -223,10 +227,10 @@ export function DisplayView({
             onClick={onToggleVoice}
             data-testid="voice-toggle-btn"
             aria-pressed={voiceEnabled}
-            className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-bold uppercase tracking-wider transition ${
+            className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-[11px] px-3 text-[13px] font-semibold transition ${
               voiceEnabled
-                ? 'border-cyan-500/50 bg-cyan-500/20 text-cyan-200'
-                : 'border-slate-700 bg-slate-800 text-slate-400 hover:text-white'
+                ? 'bg-[#007AFF]/15 text-[#007AFF]'
+                : 'bg-[var(--color-fill-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
             }`}
           >
             {voiceEnabled ? <Volume2 className="h-4 w-4" aria-hidden="true" /> : <VolumeX className="h-4 w-4" aria-hidden="true" />}
@@ -235,57 +239,57 @@ export function DisplayView({
         </div>
       </section>
 
-      {/* Giant Across-the-Table Live Hero Cards */}
+      {/* Giant across-the-table live hero cards */}
       <section className="grid gap-4 lg:grid-cols-4" aria-label="Live shot metrics">
         {/* SPEED */}
-        <article className="arena-card arena-glow-red flex flex-col justify-between rounded-3xl p-6" data-testid="hero-speed-card">
+        <article className="arena-card flex flex-col justify-between rounded-[20px] p-6" data-testid="hero-speed-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-[0.2em] text-red-400">Speed</span>
-            <span className="text-xs font-semibold uppercase text-slate-400">{unitLabel}</span>
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-[var(--color-brand-red)]">Speed</span>
+            <span className="text-[13px] font-medium text-[var(--color-text-secondary)]">{unitLabel}</span>
           </div>
-          <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none text-white sm:text-8xl" data-testid="hero-speed-value">
+          <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none tracking-tight text-[var(--color-text-primary)] sm:text-8xl" data-testid="hero-speed-value">
             {latestShot ? displaySpeed.toFixed(1) : '--'}
           </div>
-          <div className="flex items-center justify-between border-t border-slate-800 pt-3 text-xs text-slate-400 tabular-nums">
-            <span>Avg: <strong className="text-slate-200">{stats.count ? avgSpeed.toFixed(1) : '--'}</strong></span>
-            <span>Peak: <strong className="text-red-300">{stats.count ? maxSpeed.toFixed(1) : '--'}</strong></span>
+          <div className="flex items-center justify-between border-t border-[var(--color-separator)] pt-3 text-[13px] text-[var(--color-text-secondary)] tabular-nums">
+            <span>Avg: <strong className="font-semibold text-[var(--color-text-primary)]">{stats.count ? avgSpeed.toFixed(1) : '--'}</strong></span>
+            <span>Peak: <strong className="font-semibold text-[var(--color-brand-red)]">{stats.count ? maxSpeed.toFixed(1) : '--'}</strong></span>
           </div>
         </article>
 
         {/* SPIN */}
-        <article className="arena-card arena-glow-cyan flex flex-col justify-between rounded-3xl p-6" data-testid="hero-spin-card">
+        <article className="arena-card flex flex-col justify-between rounded-[20px] p-6" data-testid="hero-spin-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-400">Spin Rate</span>
-            <span className="text-xs font-semibold uppercase text-slate-400">
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-[#007AFF]">Spin Rate</span>
+            <span className="text-[13px] font-medium text-[var(--color-text-secondary)]">
               {spinKnown && latestShot.confidence <= 0.5 ? 'rps · uncertain' : 'rps'}
             </span>
           </div>
-          <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none text-white sm:text-8xl" data-testid="hero-spin-value">
+          <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none tracking-tight text-[var(--color-text-primary)] sm:text-8xl" data-testid="hero-spin-value">
             {spinKnown ? latestShot.spinRps.toFixed(1) : '--'}
           </div>
-          <div className="flex items-center justify-between border-t border-slate-800 pt-3 text-xs text-slate-400 tabular-nums">
-            <span>Avg: <strong className="text-slate-200">{stats.count ? stats.avgSpinRps.toFixed(1) : '--'}</strong></span>
-            <span>Peak: <strong className="text-cyan-300">{stats.count ? stats.maxSpinRps.toFixed(1) : '--'}</strong></span>
+          <div className="flex items-center justify-between border-t border-[var(--color-separator)] pt-3 text-[13px] text-[var(--color-text-secondary)] tabular-nums">
+            <span>Avg: <strong className="font-semibold text-[var(--color-text-primary)]">{stats.count ? stats.avgSpinRps.toFixed(1) : '--'}</strong></span>
+            <span>Peak: <strong className="font-semibold text-[#007AFF]">{stats.count ? stats.maxSpinRps.toFixed(1) : '--'}</strong></span>
           </div>
         </article>
 
         {/* POWER */}
-        <article className="arena-card arena-glow-gold flex flex-col justify-between rounded-3xl p-6" data-testid="hero-power-card">
+        <article className="arena-card flex flex-col justify-between rounded-[20px] p-6" data-testid="hero-power-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-[0.2em] text-amber-400">Power Index</span>
-            <Zap className="h-4 w-4 text-amber-400" aria-hidden="true" />
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-[#FF9500]">Power Index</span>
+            <Zap className="h-4 w-4 text-[#FF9500]" aria-hidden="true" />
           </div>
-          <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none text-white sm:text-8xl" data-testid="hero-power-value">
+          <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none tracking-tight text-[var(--color-text-primary)] sm:text-8xl" data-testid="hero-power-value">
             {latestShot ? latestShot.powerScore.toFixed(1) : '--'}
           </div>
-          <div className="flex items-center justify-between border-t border-slate-800 pt-3 text-xs text-slate-400 tabular-nums">
-            <span>Spin Eff: <strong className="text-amber-300">{latestShot ? latestShot.spinEffect.toFixed(0) : '--'}</strong></span>
-            <span>Energy: <strong className="text-slate-200">{latestShot ? `${latestShot.energyMj.toFixed(0)} mJ` : '--'}</strong></span>
+          <div className="flex items-center justify-between border-t border-[var(--color-separator)] pt-3 text-[13px] text-[var(--color-text-secondary)] tabular-nums">
+            <span>Spin Eff: <strong className="font-semibold text-[#C76E00]">{latestShot ? latestShot.spinEffect.toFixed(0) : '--'}</strong></span>
+            <span>Energy: <strong className="font-semibold text-[var(--color-text-primary)]">{latestShot ? `${latestShot.energyMj.toFixed(0)} mJ` : '--'}</strong></span>
           </div>
         </article>
 
         {/* SPIN AXIS DIAL */}
-        <article className="arena-card flex flex-col items-center justify-center rounded-3xl p-4">
+        <article className="arena-card flex flex-col items-center justify-center rounded-[20px] p-4">
           <SpinAxisDial
             spinAxisDeg={latestShot?.spinAxisDeg ?? 0}
             spinRps={latestShot?.spinRps ?? 0}
@@ -293,31 +297,31 @@ export function DisplayView({
             size={148}
           />
           {latestShot && (
-            <div className="mt-2 flex w-full justify-between border-t border-slate-800 pt-2 text-[11px] text-slate-400 tabular-nums">
-              <span>Net: <strong className="text-slate-200">{latestShot.netClearanceCm === 0 ? '--' : `${latestShot.netClearanceCm.toFixed(1)} cm`}</strong></span>
-              <span>Arc: <strong className="text-slate-200">{latestShot.launchAngleDeg.toFixed(1)}°</strong></span>
+            <div className="mt-2 flex w-full justify-between border-t border-[var(--color-separator)] pt-2 text-[12px] text-[var(--color-text-secondary)] tabular-nums">
+              <span>Net: <strong className="font-semibold text-[var(--color-text-primary)]">{latestShot.netClearanceCm === 0 ? '--' : `${latestShot.netClearanceCm.toFixed(1)} cm`}</strong></span>
+              <span>Arc: <strong className="font-semibold text-[var(--color-text-primary)]">{latestShot.launchAngleDeg.toFixed(1)}°</strong></span>
               <span>{Math.round(latestShot.confidence * 100)}%</span>
             </div>
           )}
         </article>
       </section>
 
-      {/* Drill Target Bar + Quick Simulator Triggers */}
+      {/* Drill target + quick simulator */}
       <section className="grid gap-4 lg:grid-cols-3">
-        <div className="arena-card rounded-2xl p-4 lg:col-span-2">
+        <div className="arena-card rounded-[16px] p-4 lg:col-span-2">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Target className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-              <h2 className="font-display text-lg font-bold uppercase tracking-wider text-white">
+              <Target className="h-4 w-4 text-[#34C759]" aria-hidden="true" />
+              <h2 className="font-display text-[17px] font-semibold tracking-tight text-[var(--color-text-primary)]">
                 Club Drill Target
               </h2>
-              <label className="ml-2 flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-300">
+              <label className="ml-2 flex cursor-pointer items-center gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
                 <input
                   type="checkbox"
                   checked={drillTarget.enabled}
                   onChange={(e) => onChangeDrillTarget({ ...drillTarget, enabled: e.target.checked })}
                   data-testid="drill-enable-checkbox"
-                  className="h-4 w-4 rounded accent-emerald-500"
+                  className="h-4 w-4 rounded accent-[#34C759]"
                 />
                 Active
               </label>
@@ -325,7 +329,7 @@ export function DisplayView({
             <div className="flex items-center gap-2">
               <span
                 data-testid="drill-streak-badge"
-                className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-300 tabular-nums"
+                className="inline-flex items-center gap-1 rounded-full bg-[#FF9500]/15 px-3 py-1 text-[13px] font-semibold text-[#C76E00] tabular-nums"
               >
                 <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                 Streak: {streak}
@@ -333,20 +337,18 @@ export function DisplayView({
               {drillTarget.enabled && drillEval && (
                 <span
                   data-testid="drill-status-badge"
-                  className={`rounded-full px-3 py-1 text-xs font-bold uppercase ${
-                    drillEval.passed
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'bg-red-500/20 text-red-300'
+                  className={`rounded-full px-3 py-1 text-[13px] font-semibold ${
+                    drillEval.passed ? 'bg-[#34C759]/15 text-[#248A3D]' : 'bg-[#FF3B30]/15 text-[#D70015]'
                   }`}
                 >
-                  {drillEval.passed ? 'TARGET HIT' : 'MISS'}
+                  {drillEval.passed ? 'Target hit' : 'Miss'}
                 </span>
               )}
             </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
               <span>Min Speed (km/h)</span>
               <input
                 type="number"
@@ -355,10 +357,10 @@ export function DisplayView({
                 value={drillTarget.minSpeedKmh}
                 onChange={(e) => onChangeDrillTarget({ ...drillTarget, minSpeedKmh: Number(e.target.value) })}
                 data-testid="drill-min-speed"
-                className="min-h-[40px] rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white tabular-nums"
+                className="min-h-[44px] rounded-[10px] border border-[var(--color-separator)] bg-white px-3 text-[15px] font-medium text-[var(--color-text-primary)] tabular-nums"
               />
             </label>
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
               <span>Min Spin (rps)</span>
               <input
                 type="number"
@@ -367,10 +369,10 @@ export function DisplayView({
                 value={drillTarget.minSpinRps}
                 onChange={(e) => onChangeDrillTarget({ ...drillTarget, minSpinRps: Number(e.target.value) })}
                 data-testid="drill-min-spin"
-                className="min-h-[40px] rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white tabular-nums"
+                className="min-h-[44px] rounded-[10px] border border-[var(--color-separator)] bg-white px-3 text-[15px] font-medium text-[var(--color-text-primary)] tabular-nums"
               />
             </label>
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
               <span>Spin Type</span>
               <select
                 value={drillTarget.requiredSpinType}
@@ -381,7 +383,7 @@ export function DisplayView({
                   })
                 }
                 data-testid="drill-spin-type"
-                className="min-h-[40px] rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white"
+                className="min-h-[44px] rounded-[10px] border border-[var(--color-separator)] bg-white px-3 text-[15px] font-medium text-[var(--color-text-primary)]"
               >
                 <option value="any">Any Spin</option>
                 <option value="topspin">Topspin</option>
@@ -392,15 +394,13 @@ export function DisplayView({
             </label>
           </div>
           {drillTarget.enabled && drillEval && !drillEval.passed && (
-            <p className="mt-2 text-xs text-red-300">{drillEval.reasons.join(' · ')}</p>
+            <p className="mt-2 text-[13px] text-[#D70015]">{drillEval.reasons.join(' · ')}</p>
           )}
         </div>
 
-        {/* Web Demo Shot Generator */}
-        <div className="arena-card flex flex-col justify-between rounded-2xl p-4">
-          <h2 className="font-display mb-2 text-lg font-bold uppercase tracking-wider text-slate-200">
-            Quick Simulate Shot
-          </h2>
+        {/* Quick simulate */}
+        <div className="arena-card flex flex-col justify-between rounded-[16px] p-4">
+          <h2 className="ios-section-header mb-2">Quick simulate shot</h2>
           <div className="grid grid-cols-2 gap-2">
             {quickPresets.map((p) => (
               <button
@@ -408,7 +408,7 @@ export function DisplayView({
                 type="button"
                 onClick={() => onInjectShot(generateSimulatedShot(p.id))}
                 data-testid={`sim-shot-${p.id}`}
-                className="min-h-[40px] cursor-pointer rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 text-xs font-semibold text-slate-100 transition hover:border-red-500/60 hover:bg-slate-800"
+                className="min-h-[44px] cursor-pointer rounded-[10px] bg-[var(--color-fill-secondary)] px-2.5 text-[13px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)]"
               >
                 {p.label}
               </button>
@@ -417,14 +417,14 @@ export function DisplayView({
         </div>
       </section>
 
-      {/* Session Shot History & Export */}
-      <section className="arena-card rounded-2xl p-4">
+      {/* Session history & export */}
+      <section className="arena-card rounded-[16px] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-display text-xl font-bold uppercase tracking-wider text-white">
+            <h2 className="font-display text-[20px] font-semibold tracking-tight text-[var(--color-text-primary)]">
               Session Shot Log ({stats.count})
             </h2>
-            {exportNote && <p className="text-xs text-emerald-300" data-testid="export-status">{exportNote}</p>}
+            {exportNote && <p className="text-[13px] text-[#248A3D]" data-testid="export-status">{exportNote}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -432,7 +432,7 @@ export function DisplayView({
               disabled={shots.length === 0}
               onClick={() => void exportSession('csv')}
               data-testid="export-csv-btn"
-              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--color-fill-secondary)] px-3 text-[13px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Export CSV
@@ -442,7 +442,7 @@ export function DisplayView({
               disabled={shots.length === 0}
               onClick={() => void exportSession('json')}
               data-testid="export-json-btn"
-              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--color-fill-secondary)] px-3 text-[13px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
               Export JSON
@@ -451,52 +451,52 @@ export function DisplayView({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm" data-testid="shot-history-table">
+          <table className="w-full text-left text-[15px]" data-testid="shot-history-table">
             <thead>
-              <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400">
-                <th className="py-2 pr-3">#</th>
-                <th className="py-2 pr-3">Speed ({unitLabel})</th>
-                <th className="py-2 pr-3">Spin (rps)</th>
-                <th className="py-2 pr-3">Type / Axis</th>
-                <th className="py-2 pr-3">Power</th>
-                <th className="py-2 pr-3">Net Clear</th>
-                <th className="py-2">Source</th>
+              <tr className="ios-section-header border-b border-[var(--color-separator)] text-left">
+                <th className="py-2 pr-3 font-normal">#</th>
+                <th className="py-2 pr-3 font-normal">Speed ({unitLabel})</th>
+                <th className="py-2 pr-3 font-normal">Spin (rps)</th>
+                <th className="py-2 pr-3 font-normal">Type / Axis</th>
+                <th className="py-2 pr-3 font-normal">Power</th>
+                <th className="py-2 pr-3 font-normal">Net Clear</th>
+                <th className="py-2 font-normal">Source</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70 tabular-nums">
+            <tbody className="divide-y divide-[var(--color-separator)] tabular-nums">
               {shots.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-400">
+                  <td colSpan={7} className="py-8 text-center text-[var(--color-text-secondary)]">
                     Waiting for shots from iPhone Camera or click a Quick Simulate Shot button above.
                   </td>
                 </tr>
               ) : (
                 shots.slice(0, HISTORY_ROWS).map((shot, idx) => (
-                  <tr key={shot.id} className={idx === 0 ? 'bg-slate-800/40' : ''}>
-                    <td className="py-2 pr-3 text-slate-400">{shots.length - idx}</td>
-                    <td className="py-2 pr-3 font-bold text-white">
+                  <tr key={shot.id} className={idx === 0 ? 'bg-[var(--color-fill-tertiary)]' : ''}>
+                    <td className="py-2 pr-3 text-[var(--color-text-secondary)]">{shots.length - idx}</td>
+                    <td className="py-2 pr-3 font-semibold text-[var(--color-text-primary)]">
                       {(speedUnit === 'kmh' ? shot.speedKmh : shot.speedMph).toFixed(1)}
                     </td>
-                    <td className="py-2 pr-3 font-bold text-cyan-300">{hasSpinReading(shot) ? shot.spinRps.toFixed(1) : '--'}</td>
-                    <td className="py-2 pr-3 capitalize text-slate-200">
+                    <td className="py-2 pr-3 font-semibold text-[#007AFF]">{hasSpinReading(shot) ? shot.spinRps.toFixed(1) : '--'}</td>
+                    <td className="py-2 pr-3 capitalize text-[var(--color-text-primary)]">
                       {hasSpinReading(shot) ? (
                         <>
-                          {shot.spinType} <span className="text-slate-400">({shot.spinAxisDeg.toFixed(0)}°)</span>
+                          {shot.spinType} <span className="text-[var(--color-text-secondary)]">({shot.spinAxisDeg.toFixed(0)}°)</span>
                         </>
                       ) : (
                         'Not measured'
                       )}
                     </td>
-                    <td className="py-2 pr-3 font-bold text-amber-300">{shot.powerScore.toFixed(1)}</td>
-                    <td className="py-2 pr-3 text-slate-300">{shot.netClearanceCm === 0 ? '--' : `${shot.netClearanceCm.toFixed(1)} cm`}</td>
-                    <td className="py-2 text-xs text-slate-400">{shot.source}</td>
+                    <td className="py-2 pr-3 font-semibold text-[#C76E00]">{shot.powerScore.toFixed(1)}</td>
+                    <td className="py-2 pr-3 text-[var(--color-text-secondary)]">{shot.netClearanceCm === 0 ? '--' : `${shot.netClearanceCm.toFixed(1)} cm`}</td>
+                    <td className="py-2 text-[13px] text-[var(--color-text-secondary)]">{shot.source}</td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
           {shots.length > HISTORY_ROWS && (
-            <p className="pt-2 text-xs text-slate-400">
+            <p className="pt-2 text-[13px] text-[var(--color-text-secondary)]">
               Showing the latest {HISTORY_ROWS}. Statistics and exports include all {shots.length}.
             </p>
           )}

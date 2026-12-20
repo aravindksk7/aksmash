@@ -1,55 +1,85 @@
-import { Bluetooth, Camera, ChevronRight, FlaskConical, Monitor, ShieldCheck, Zap } from 'lucide-react';
+import { Bluetooth, Camera, ChevronRight, FlaskConical, Monitor, Zap } from 'lucide-react';
 import type { AppScreen } from './BrandHeader';
 
 type HomeViewProps = {
   onSelectScreen: (screen: AppScreen) => void;
 };
 
+const ROLES: Array<{
+  id: AppScreen;
+  title: string;
+  body: string;
+  cta: string;
+  icon: typeof Camera;
+  tint: string;
+  testid: string;
+}> = [
+  {
+    id: 'camera',
+    title: 'iPhone Camera Sensor',
+    body: 'Mount side-on at the net post. Calibrate the 2.74 m table, lock the 240 fps shutter, track dotted balls, and advertise telemetry over Bluetooth.',
+    cta: 'Open Camera Mode',
+    icon: Camera,
+    tint: '#FF3B30',
+    testid: 'role-camera-card',
+  },
+  {
+    id: 'display',
+    title: 'iPad Live Club Meter',
+    body: 'Giant across-the-table Speed, Spin and Power cards, a Spin Axis dial, drill streaks, spoken callouts, shot history and CSV/JSON export.',
+    cta: 'Open Live Meter',
+    icon: Monitor,
+    tint: '#007AFF',
+    testid: 'role-display-card',
+  },
+  {
+    id: 'lab',
+    title: 'Physics & Video Lab',
+    body: 'Verify 3D dot-tracking accuracy against synthetic ground-truth balls, upload slow-motion clips, and inspect or corrupt-test 20-byte BLE packets.',
+    cta: 'Open Lab',
+    icon: FlaskConical,
+    tint: '#FF9500',
+    testid: 'role-lab-card',
+  },
+];
+
 export function HomeView({ onSelectScreen }: HomeViewProps) {
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-8 sm:py-12">
-      {/* Hero section */}
-      <section className="arena-card relative overflow-hidden rounded-3xl p-6 sm:p-10">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-red-600/15 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 left-12 h-64 w-64 rounded-full bg-cyan-500/10 blur-3xl" />
-
-        <div className="relative flex flex-col items-start gap-6 md:flex-row md:items-center md:justify-between">
+    <main className="mx-auto flex max-w-5xl flex-col gap-7 px-4 py-6 pb-[max(env(safe-area-inset-bottom),1.5rem)] sm:py-10">
+      {/* Hero */}
+      <section className="arena-card rounded-[18px] p-6 sm:p-9">
+        <div className="flex flex-col items-start gap-6 md:flex-row md:items-center md:justify-between">
           <div className="flex flex-col gap-4 md:max-w-2xl">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3.5">
               <img
                 src="/assets/aksmash-logo.jpg"
                 alt="AKSmash official channel logo"
                 data-testid="home-logo"
-                className="h-16 w-16 rounded-2xl border-2 border-red-500/60 object-cover shadow-lg shadow-red-900/40 sm:h-20 sm:w-20"
+                className="h-14 w-14 rounded-[14px] object-cover shadow-sm sm:h-16 sm:w-16"
               />
               <div>
-                <p className="text-xs font-bold uppercase tracking-[0.22em] text-red-400">
-                  Local Club Telemetry System
-                </p>
-                <h1 className="font-display text-4xl font-bold tracking-wide text-white sm:text-6xl">
-                  AK<span className="text-red-500">SMASH</span>
+                <p className="ios-section-header">Local Club Telemetry</p>
+                <h1 className="font-display text-[34px] font-bold leading-none tracking-tight text-[var(--color-text-primary)] sm:text-[40px]">
+                  AK<span className="text-[var(--color-brand-red)]">Smash</span>
                 </h1>
               </div>
             </div>
 
-            <p className="text-base leading-relaxed text-slate-300 sm:text-lg">
-              Turn your <strong className="text-white">iPhone 15+ (240 fps)</strong> into a side-on ball sensor
-              and your <strong className="text-white">iPad</strong> into a giant Live Club Meter—tracking speed,
-              3D dotted-ball spin, and power over direct offline Bluetooth. No club Wi-Fi or App Store required.
+            <p className="text-[17px] leading-relaxed text-[var(--color-text-secondary)]">
+              Turn your <strong className="font-semibold text-[var(--color-text-primary)]">iPhone 15+ (240 fps)</strong>{' '}
+              into a side-on ball sensor and your{' '}
+              <strong className="font-semibold text-[var(--color-text-primary)]">iPad</strong> into a giant Live Club
+              Meter — speed, 3D dotted-ball spin and power, streamed over direct offline Bluetooth.
             </p>
 
-            <div className="flex flex-wrap gap-2 text-xs font-semibold text-slate-300">
-              <span className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1.5">
-                <Zap className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                240 fps Fast-Shutter Lock
+            <div className="flex flex-wrap gap-2 text-[13px] font-medium text-[var(--color-text-secondary)]">
+              <span className="flex items-center gap-1.5 rounded-full bg-[var(--color-fill-secondary)] px-3 py-1.5">
+                <Zap className="h-3.5 w-3.5 text-[#FF9500]" aria-hidden="true" />
+                240 fps shutter lock
               </span>
-              <span className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1.5">
-                <Bluetooth className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-                Direct BLE 20-Byte CRC-8
-              </span>
-              <span className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                $0 SideStore / Sideloadly
+              <span className="flex items-center gap-1.5 rounded-full bg-[var(--color-fill-secondary)] px-3 py-1.5">
+                <Bluetooth className="h-3.5 w-3.5 text-[#007AFF]" aria-hidden="true" />
+                Direct BLE · 20-byte CRC-8
               </span>
             </div>
           </div>
@@ -58,120 +88,100 @@ export function HomeView({ onSelectScreen }: HomeViewProps) {
             href="https://www.youtube.com/@AKSmash"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-red-500/40 bg-red-600/15 px-4 py-2.5 text-sm font-semibold text-red-200 transition hover:bg-red-600/25 focus-visible:outline-2 focus-visible:outline-red-500"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--color-brand-red)] px-5 text-[15px] font-semibold text-white transition hover:bg-[var(--color-brand-red-dark)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-red)]"
           >
-            @AKSmash YouTube Channel
+            @AKSmash on YouTube
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </a>
         </div>
       </section>
 
-      {/* Role Cards */}
-      <section className="grid gap-5 md:grid-cols-3" aria-label="Choose device role">
-        <button
-          type="button"
-          onClick={() => onSelectScreen('camera')}
-          data-testid="role-camera-card"
-          className="arena-card group flex min-h-[210px] cursor-pointer flex-col justify-between rounded-2xl p-6 text-left transition hover:border-red-500/60 hover:bg-slate-900 focus-visible:outline-2 focus-visible:outline-red-500"
-        >
-          <div className="flex flex-col gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-600/20 text-red-400">
-              <Camera className="h-6 w-6" aria-hidden="true" />
+      {/* Role cards */}
+      <section className="grid gap-4 md:grid-cols-3" aria-label="Choose device role">
+        {ROLES.map(({ id, title, body, cta, icon: Icon, tint, testid }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onSelectScreen(id)}
+            data-testid={testid}
+            className="arena-card group flex min-h-[208px] cursor-pointer flex-col justify-between rounded-[16px] p-5 text-left transition active:scale-[0.99] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2"
+            style={{ outlineColor: tint }}
+          >
+            <div className="flex flex-col gap-3">
+              <div
+                className="flex h-11 w-11 items-center justify-center rounded-[12px]"
+                style={{ backgroundColor: `${tint}1A`, color: tint }}
+              >
+                <Icon className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <h2 className="font-display text-[20px] font-semibold tracking-tight text-[var(--color-text-primary)]">
+                {title}
+              </h2>
+              <p className="text-[15px] leading-relaxed text-[var(--color-text-secondary)]">{body}</p>
             </div>
-            <h2 className="font-display text-2xl font-bold tracking-wide text-white">
-              iPhone Camera Sensor
-            </h2>
-            <p className="text-sm leading-relaxed text-slate-300">
-              Mount side-on at the net post. Calibrate the 2.74 m table, lock 240 fps shutter speed, track dotted
-              balls, and advertise telemetry over Bluetooth.
-            </p>
-          </div>
-          <span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-red-400 transition group-hover:translate-x-1">
-            Open Camera Mode <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSelectScreen('display')}
-          data-testid="role-display-card"
-          className="arena-card group flex min-h-[210px] cursor-pointer flex-col justify-between rounded-2xl p-6 text-left transition hover:border-cyan-500/60 hover:bg-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-500"
-        >
-          <div className="flex flex-col gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-400">
-              <Monitor className="h-6 w-6" aria-hidden="true" />
-            </div>
-            <h2 className="font-display text-2xl font-bold tracking-wide text-white">
-              iPad Live Club Meter
-            </h2>
-            <p className="text-sm leading-relaxed text-slate-300">
-              Giant across-the-table Speed, Spin, and Power cards, Spin Axis Dial, drill target streaks, spoken
-              callouts, shot history, and CSV/JSON export.
-            </p>
-          </div>
-          <span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-cyan-400 transition group-hover:translate-x-1">
-            Open Live Meter <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSelectScreen('lab')}
-          data-testid="role-lab-card"
-          className="arena-card group flex min-h-[210px] cursor-pointer flex-col justify-between rounded-2xl p-6 text-left transition hover:border-amber-500/60 hover:bg-slate-900 focus-visible:outline-2 focus-visible:outline-amber-500"
-        >
-          <div className="flex flex-col gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
-              <FlaskConical className="h-6 w-6" aria-hidden="true" />
-            </div>
-            <h2 className="font-display text-2xl font-bold tracking-wide text-white">
-              Physics &amp; Video Lab
-            </h2>
-            <p className="text-sm leading-relaxed text-slate-300">
-              Verify 3D dot-tracking accuracy against synthetic ground-truth balls, upload slow-motion video clips,
-              and inspect/corrupt-test 20-byte BLE packets.
-            </p>
-          </div>
-          <span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-amber-400 transition group-hover:translate-x-1">
-            Open Lab <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </span>
-        </button>
+            <span
+              className="mt-4 inline-flex items-center gap-1 text-[15px] font-semibold transition group-hover:translate-x-0.5"
+              style={{ color: tint }}
+            >
+              {cta} <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </span>
+          </button>
+        ))}
       </section>
 
-      {/* Quick 2-Device Setup Strip */}
-      <section className="arena-card rounded-2xl p-5">
-        <h3 className="font-display mb-3 text-lg font-bold uppercase tracking-wider text-slate-200">
-          3-Step Table-Side Setup
-        </h3>
-        <div className="grid gap-4 text-sm text-slate-300 md:grid-cols-3">
-          <div className="flex gap-3">
-            <span className="font-display flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-600 font-bold text-white">
-              1
-            </span>
-            <p>
-              Place <strong className="text-white">iPhone 15+</strong> side-on ~1.8–2.2 m from the net, open{' '}
-              <strong className="text-white">Camera Mode</strong>, tap Left Edge / Net Top / Right Edge, and start advertising.
-            </p>
-          </div>
-          <div className="flex gap-3">
-            <span className="font-display flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-cyan-600 font-bold text-white">
-              2
-            </span>
-            <p>
-              Prop the <strong className="text-white">iPad</strong> beside the table, open{' '}
-              <strong className="text-white">Display Mode</strong>, tap Scan &amp; Connect to{' '}
-              <code className="rounded bg-slate-800 px-1.5 py-0.5 text-cyan-300">AKSmash-Cam</code>.
-            </p>
-          </div>
-          <div className="flex gap-3">
-            <span className="font-display flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-600 font-bold text-white">
-              3
-            </span>
-            <p>
-              Use Spinsight-style dotted 40 mm balls. Every stroke streams instantly in a 20-byte CRC-8 BLE packet
-              with live audio callouts.
-            </p>
-          </div>
+      {/* Setup */}
+      <section className="arena-card rounded-[16px] p-5">
+        <h3 className="ios-section-header mb-3">Table-side setup</h3>
+        <div className="grid gap-4 text-[15px] text-[var(--color-text-secondary)] md:grid-cols-3">
+          {[
+            {
+              n: 1,
+              tint: '#FF3B30',
+              body: (
+                <>
+                  Place the <strong className="font-semibold text-[var(--color-text-primary)]">iPhone 15+</strong>{' '}
+                  side-on ~1.8–2.2 m from the net, open{' '}
+                  <strong className="font-semibold text-[var(--color-text-primary)]">Camera Mode</strong>, tap Left
+                  Edge / Net Top / Right Edge, and start advertising.
+                </>
+              ),
+            },
+            {
+              n: 2,
+              tint: '#007AFF',
+              body: (
+                <>
+                  Prop the <strong className="font-semibold text-[var(--color-text-primary)]">iPad</strong> beside the
+                  table, open <strong className="font-semibold text-[var(--color-text-primary)]">Display Mode</strong>,
+                  and tap Scan &amp; Connect to{' '}
+                  <code className="rounded-md bg-[var(--color-fill-secondary)] px-1.5 py-0.5 text-[13px] text-[var(--color-text-primary)]">
+                    AKSmash-Cam
+                  </code>
+                  .
+                </>
+              ),
+            },
+            {
+              n: 3,
+              tint: '#FF9500',
+              body: (
+                <>
+                  Use Spinsight-style dotted 40 mm balls. Every stroke streams instantly in a 20-byte CRC-8 BLE packet
+                  with live audio callouts.
+                </>
+              ),
+            },
+          ].map(({ n, tint, body }) => (
+            <div key={n} className="flex gap-3">
+              <span
+                className="font-display flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[14px] font-bold text-white"
+                style={{ backgroundColor: tint }}
+              >
+                {n}
+              </span>
+              <p>{body}</p>
+            </div>
+          ))}
         </div>
       </section>
     </main>

@@ -14,13 +14,13 @@ type BrandHeaderProps = {
 };
 
 const BLE_BADGE_MAP: Record<BleConnectionState, { label: string; className: string }> = {
-  idle: { label: 'BLE Idle', className: 'bg-slate-800 text-slate-300 border-slate-700' },
-  advertising: { label: 'Advertising', className: 'bg-amber-500/15 text-amber-300 border-amber-500/40' },
-  scanning: { label: 'Scanning', className: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40' },
-  connecting: { label: 'Connecting', className: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40' },
-  connected: { label: 'BLE Connected', className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' },
-  disconnected: { label: 'Disconnected', className: 'bg-slate-800 text-slate-300 border-slate-700' },
-  error: { label: 'BLE Error', className: 'bg-red-500/15 text-red-300 border-red-500/40' },
+  idle: { label: 'BLE Idle', className: 'bg-[var(--color-fill-secondary)] text-[var(--color-text-secondary)]' },
+  advertising: { label: 'Advertising', className: 'bg-[#FF9500]/15 text-[#C76E00]' },
+  scanning: { label: 'Scanning', className: 'bg-[#007AFF]/15 text-[#007AFF]' },
+  connecting: { label: 'Connecting', className: 'bg-[#007AFF]/15 text-[#007AFF]' },
+  connected: { label: 'Connected', className: 'bg-[#34C759]/15 text-[#248A3D]' },
+  disconnected: { label: 'Disconnected', className: 'bg-[var(--color-fill-secondary)] text-[var(--color-text-secondary)]' },
+  error: { label: 'BLE Error', className: 'bg-[#FF3B30]/15 text-[#D70015]' },
 };
 
 export function BrandHeader({
@@ -41,30 +41,33 @@ export function BrandHeader({
   ];
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#090D16]/95 pt-[env(safe-area-inset-top)] backdrop-blur-md phone-landscape:static">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+    <header className="sticky top-0 z-30 border-b border-[var(--color-separator)] bg-[var(--color-material-bar)] pt-[env(safe-area-inset-top)] backdrop-blur-xl backdrop-saturate-150 phone-landscape:static">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2">
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg pr-2 text-left transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500"
+          className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl pr-2 text-left transition hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-red)]"
           aria-label="AKSmash Home"
         >
           <img
             src="/assets/aksmash-logo.jpg"
             alt="AKSmash logo"
-            className="h-9 w-9 rounded-full border border-red-500/50 object-cover"
+            className="h-9 w-9 rounded-[10px] object-cover shadow-sm"
           />
-          <div className="leading-none">
-            <span className="font-display block text-xl font-bold tracking-wider text-white">
-              AK<span className="text-red-500">SMASH</span>
+          <div className="leading-tight">
+            <span className="font-display block text-[17px] font-semibold tracking-tight text-[var(--color-text-primary)]">
+              AK<span className="text-[var(--color-brand-red)]">Smash</span>
             </span>
-            <span className="text-[11px] font-medium uppercase tracking-widest text-slate-400">
-              {isNative ? 'iOS 240fps BLE' : 'Club Telemetry'}
+            <span className="text-[12px] font-medium text-[var(--color-text-secondary)]">
+              {isNative ? '240 fps · BLE' : 'Club Telemetry'}
             </span>
           </div>
         </button>
 
-        <nav className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/90 p-1" aria-label="Primary navigation">
+        <nav
+          className="flex items-center gap-0.5 rounded-[11px] bg-[var(--color-fill-tertiary)] p-0.5"
+          aria-label="Primary navigation"
+        >
           {navItems.map(({ id, label, icon: Icon }) => {
             const active = screen === id;
             return (
@@ -73,10 +76,11 @@ export function BrandHeader({
                 type="button"
                 onClick={() => onNavigate(id)}
                 data-testid={`nav-${id}`}
-                className={`flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg px-3 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-red-500 ${
+                aria-current={active ? 'page' : undefined}
+                className={`flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-[9px] px-3 text-[14px] font-medium transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-red)] ${
                   active
-                    ? 'bg-red-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    ? 'bg-white text-[var(--color-text-primary)] shadow-sm'
+                    : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
                 }`}
               >
                 <Icon className="h-4 w-4" aria-hidden="true" />
@@ -89,7 +93,7 @@ export function BrandHeader({
         <div className="flex items-center gap-2">
           <div
             data-testid="ble-status-pill"
-            className={`flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold tracking-wide ${badge.className}`}
+            className={`flex min-h-[32px] items-center gap-1.5 rounded-full px-3 text-[13px] font-medium ${badge.className}`}
           >
             {bleState === 'connected' ? (
               <BluetoothConnected className="h-3.5 w-3.5" aria-hidden="true" />
@@ -103,7 +107,7 @@ export function BrandHeader({
             type="button"
             onClick={onToggleUnit}
             data-testid="unit-toggle-btn"
-            className="flex min-h-[40px] min-w-[68px] cursor-pointer items-center justify-center rounded-lg border border-slate-700 bg-slate-800/90 px-3 text-xs font-bold uppercase tracking-wider text-slate-100 transition hover:border-red-500/60 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-red-500"
+            className="flex min-h-[38px] min-w-[64px] cursor-pointer items-center justify-center rounded-[9px] bg-[var(--color-fill-secondary)] px-3 text-[14px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-red)]"
             aria-label={`Switch speed unit from ${speedUnit}`}
           >
             {speedUnit === 'kmh' ? 'km/h' : 'mph'}

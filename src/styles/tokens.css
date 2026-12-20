@@ -1,18 +1,42 @@
 :root {
-  --color-bg-arena: #090D16;
-  --color-bg-surface: #111827;
-  --color-bg-elevated: #172033;
-  --color-border-subtle: rgba(148, 163, 184, 0.16);
-  --color-border-strong: rgba(148, 163, 184, 0.3);
-  --color-brand-red: #EF4444;
-  --color-brand-red-dark: #DC2626;
-  --color-gold: #F59E0B;
-  --color-cyan: #06B6D4;
-  --color-emerald: #10B981;
-  --color-text-primary: #F8FAFC;
-  --color-text-muted: #94A3B8;
-  --font-display: 'Barlow Condensed', system-ui, -apple-system, sans-serif;
-  --font-body: 'Barlow', system-ui, -apple-system, sans-serif;
+  color-scheme: light;
+
+  /* iOS system grays — light appearance */
+  --color-bg-arena: #F2F2F7;        /* systemGroupedBackground */
+  --color-bg-surface: #FFFFFF;      /* secondarySystemGroupedBackground (cards) */
+  --color-bg-elevated: #FFFFFF;
+  --color-fill-secondary: rgba(120, 120, 128, 0.16);
+  --color-fill-tertiary: rgba(118, 118, 128, 0.12);
+
+  --color-border-subtle: rgba(60, 60, 67, 0.18);
+  --color-border-strong: rgba(60, 60, 67, 0.29);
+  --color-separator: rgba(60, 60, 67, 0.29);
+
+  /* Labels (HIG) */
+  --color-text-primary: #000000;              /* label */
+  --color-text-secondary: rgba(60, 60, 67, 0.6);   /* secondaryLabel */
+  --color-text-muted: rgba(60, 60, 67, 0.6);
+  --color-text-tertiary: rgba(60, 60, 67, 0.3);    /* tertiaryLabel */
+
+  /* Accents — iOS system colors */
+  --color-brand-red: #FF3B30;       /* systemRed */
+  --color-brand-red-dark: #D70015;
+  --color-on-brand: #FFFFFF;
+  --color-blue: #007AFF;            /* systemBlue — speed / links */
+  --color-cyan: #007AFF;
+  --color-gold: #FF9500;            /* systemOrange — spin */
+  --color-emerald: #34C759;         /* systemGreen — connected */
+  --color-indigo: #5856D6;
+
+  /* Translucent nav/toolbar material */
+  --color-material-bar: rgba(249, 249, 249, 0.82);
+
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, 'Segoe UI', sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, 'Segoe UI', sans-serif;
+
+  --radius-card: 12px;
+  --radius-lg: 16px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 @layer base {
@@ -21,6 +45,8 @@
     background-color: var(--color-bg-arena);
     color: var(--color-text-primary);
     font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
     min-height: 100%;
   }
 
@@ -34,27 +60,39 @@
 
 .font-display {
   font-family: var(--font-display);
+  letter-spacing: -0.01em;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
+/* iOS grouped-list card */
 .arena-card {
-  background: linear-gradient(180deg, rgba(23, 32, 51, 0.92) 0%, rgba(17, 24, 39, 0.96) 100%);
-  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-separator);
+  box-shadow: var(--shadow-card);
 }
 
-.arena-glow-red {
-  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.25), 0 18px 40px -16px rgba(239, 68, 68, 0.35);
-}
-
-.arena-glow-cyan {
-  box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.25), 0 18px 40px -16px rgba(6, 182, 212, 0.35);
-}
-
+/* Glows retired for the HIG light look — a flat card shadow instead. */
+.arena-glow-red,
+.arena-glow-cyan,
 .arena-glow-gold {
-  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25), 0 18px 40px -16px rgba(245, 158, 11, 0.35);
+  box-shadow: var(--shadow-card);
+}
+
+/* Hairline separator, crisp at any DPR. */
+.ios-separator {
+  border-color: var(--color-separator);
+}
+
+/* iOS small grouped-list section header (the one place ALL-CAPS is native). */
+.ios-section-header {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
 }
 
 @media (prefers-reduced-motion: reduce) {

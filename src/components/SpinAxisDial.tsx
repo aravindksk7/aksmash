@@ -8,11 +8,11 @@ type SpinAxisDialProps = {
 };
 
 const SPIN_COLOR: Record<SpinType, string> = {
-  topspin: '#06B6D4',
-  backspin: '#F59E0B',
-  sidespin: '#A855F7',
-  mixed: '#EC4899',
-  'no-spin': '#64748B',
+  topspin: '#007AFF',
+  backspin: '#FF9500',
+  sidespin: '#5856D6',
+  mixed: '#FF2D55',
+  'no-spin': '#8E8E93',
 };
 
 export function SpinAxisDial({ spinAxisDeg, spinRps, spinType, size = 148 }: SpinAxisDialProps) {
@@ -44,7 +44,7 @@ export function SpinAxisDial({ spinAxisDeg, spinRps, spinType, size = 148 }: Spi
         </defs>
 
         {/* Outer degree ring */}
-        <circle cx={center} cy={center} r={r + 14} fill="none" stroke="rgba(148,163,184,0.2)" strokeWidth="1.5" strokeDasharray="3 4" />
+        <circle cx={center} cy={center} r={r + 14} fill="none" stroke="rgba(60,60,67,0.2)" strokeWidth="1.5" strokeDasharray="3 4" />
         {/* Spin direction arc */}
         <circle
           cx={center}
@@ -80,14 +80,14 @@ export function SpinAxisDial({ spinAxisDeg, spinRps, spinType, size = 148 }: Spi
         <circle cx={tipX} cy={tipY} r="4.5" fill={accent} />
 
         {/* Cardinal labels */}
-        <text x={center} y={10} textAnchor="middle" fill="#94A3B8" fontSize="9" fontWeight="700">TOP</text>
-        <text x={center} y={size - 3} textAnchor="middle" fill="#94A3B8" fontSize="9" fontWeight="700">BACK</text>
+        <text x={center} y={10} textAnchor="middle" fill="#8A8A8E" fontSize="9" fontWeight="700">TOP</text>
+        <text x={center} y={size - 3} textAnchor="middle" fill="#8A8A8E" fontSize="9" fontWeight="700">BACK</text>
       </svg>
       <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
-        <span className="rounded px-2 py-0.5 text-slate-950" style={{ backgroundColor: accent }}>
+        <span className="rounded-md px-2 py-0.5 text-white" style={{ backgroundColor: accent }}>
           {spinType}
         </span>
-        <span className="tabular-nums text-slate-300">{spinAxisDeg.toFixed(0)}°</span>
+        <span className="tabular-nums text-[var(--color-text-secondary)]">{spinAxisDeg.toFixed(0)}°</span>
       </div>
     </div>
   );

@@ -22,8 +22,6 @@
     "@capacitor/core": "^7.4.3",
     "@capacitor/filesystem": "^7.1.9",
     "@capacitor/share": "^7.0.4",
-    "@fontsource/barlow": "^5.3.1",
-    "@fontsource/barlow-condensed": "^5.3.1",
     "aksmash-native": "file:./native-plugins/aksmash-native",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",

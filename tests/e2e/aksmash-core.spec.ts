@@ -14,7 +14,14 @@ test.describe('AKSmash Core Flows (AKS-8, AKS-9, AKS-10)', () => {
     // Verify official @AKSmash logo image loaded cleanly
     const logo = page.getByTestId('home-logo');
     await expect(logo).toBeVisible();
-    const loaded = await logo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
+    const loaded = await logo.evaluate((img: HTMLImageElement) =>
+      img.complete
+        ? img.naturalWidth > 0
+        : new Promise<boolean>((resolve) => {
+            img.addEventListener('load', () => resolve(img.naturalWidth > 0), { once: true });
+            img.addEventListener('error', () => resolve(false), { once: true });
+          })
+    );
     expect(loaded).toBe(true);
 
     await expect(page.getByTestId('role-camera-card')).toBeVisible();

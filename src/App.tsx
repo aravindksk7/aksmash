@@ -328,7 +328,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#090D16] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-slate-100">
+    <div className="min-h-screen bg-[var(--color-bg-arena)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[var(--color-text-primary)]">
       <BrandHeader
         screen={screen}
         onNavigate={setScreen}
@@ -342,13 +342,13 @@ export default function App() {
       {notice && (
         <div
           role="alert"
-          className="mx-auto mt-3 flex max-w-6xl items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-950 px-4 py-2 text-sm text-red-100"
+          className="mx-auto mt-3 flex max-w-6xl items-center justify-between gap-3 rounded-[12px] bg-[var(--color-brand-red)]/12 px-4 py-2.5 text-[14px] text-[var(--color-brand-red-dark)]"
         >
           <span>{notice}</span>
           <button
             type="button"
             onClick={() => setNotice(null)}
-            className="min-h-[44px] cursor-pointer px-3 text-xs font-bold uppercase"
+            className="min-h-[44px] cursor-pointer px-3 text-[13px] font-semibold"
           >
             Dismiss
           </button>

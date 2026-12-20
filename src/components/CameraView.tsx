@@ -55,6 +55,9 @@ type CalPointKey = 'leftEdge' | 'netTop' | 'rightEdge';
 
 const { width: FRAME_W, height: FRAME_H } = CALIBRATION_FRAME;
 
+const SELECT_CLASS =
+  'min-h-[44px] rounded-[10px] border border-[var(--color-separator)] bg-white px-3 text-[15px] font-medium text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-red)]';
+
 function useIsPortrait(): boolean {
   const query = '(orientation: portrait)';
   const [portrait, setPortrait] = useState(() => window.matchMedia(query).matches);
@@ -156,7 +159,7 @@ export function CameraView({
 
     if (atNet) {
       // Where to rest the ball, and once measured, the ball itself.
-      ctx.strokeStyle = ballSetup ? '#10B981' : '#F59E0B';
+      ctx.strokeStyle = ballSetup ? '#34C759' : '#FF9500';
       ctx.lineWidth = 3;
       ctx.setLineDash(ballSetup ? [] : [8, 6]);
       ctx.beginPath();
@@ -168,7 +171,7 @@ export function CameraView({
     }
 
     // Table surface line
-    ctx.strokeStyle = '#38BDF8';
+    ctx.strokeStyle = '#0A84FF';
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.moveTo(points.leftEdge.x, points.leftEdge.y);
@@ -186,21 +189,21 @@ export function CameraView({
 
     // Draw markers
     const markers: Array<{ key: CalPointKey; p: Point2D; color: string; label: string }> = [
-      { key: 'leftEdge', p: points.leftEdge, color: '#EF4444', label: 'L' },
-      { key: 'netTop', p: points.netTop, color: '#F59E0B', label: 'NET' },
-      { key: 'rightEdge', p: points.rightEdge, color: '#10B981', label: 'R' },
+      { key: 'leftEdge', p: points.leftEdge, color: '#FF3B30', label: 'L' },
+      { key: 'netTop', p: points.netTop, color: '#FF9500', label: 'NET' },
+      { key: 'rightEdge', p: points.rightEdge, color: '#34C759', label: 'R' },
     ];
     for (const m of markers) {
       ctx.fillStyle = m.color;
       ctx.beginPath();
       ctx.arc(m.p.x, m.p.y, activeMarker === m.key ? 12 : 9, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#090D16';
+      ctx.strokeStyle = '#0B1220';
       ctx.lineWidth = 2;
       ctx.stroke();
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 10px Barlow, sans-serif';
+      ctx.font = 'bold 10px -apple-system, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(m.label, m.p.x, m.p.y - 14);
     }
@@ -231,18 +234,18 @@ export function CameraView({
   const isAdvertisingOrConnected = bleState === 'advertising' || bleState === 'connected';
 
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-5 px-4 py-5">
-      {/* Camera Header & BLE Broadcast Controls */}
-      <section className="arena-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
+    <main className="mx-auto flex max-w-6xl flex-col gap-5 px-4 py-5 pb-[max(env(safe-area-inset-bottom),1.25rem)]">
+      {/* Camera header & BLE broadcast controls */}
+      <section className="arena-card flex flex-wrap items-center justify-between gap-3 rounded-[16px] p-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-red-600/20 text-red-400">
+          <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#FF3B30]/12 text-[var(--color-brand-red)]">
             <Camera className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="font-display text-2xl font-bold uppercase tracking-wide text-white">
+            <h1 className="font-display text-[22px] font-semibold tracking-tight text-[var(--color-text-primary)]">
               iPhone Camera Sensor
             </h1>
-            <p className="text-xs text-slate-400">
+            <p className="text-[13px] text-[var(--color-text-secondary)]">
               {peerName ? `Paired with ${peerName}` : 'Advertise as AKSmash-Cam for your iPad Display'}
               {lastRemoteCommand ? ` · Last cmd: ${lastRemoteCommand}` : ''}
             </p>
@@ -255,7 +258,7 @@ export function CameraView({
               type="button"
               onClick={onStartAdvertising}
               data-testid="ble-advertise-btn"
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-amber-600 px-4 text-sm font-bold text-white transition hover:bg-amber-500"
+              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[#FF9500] px-4 text-[15px] font-semibold text-white transition hover:bg-[#DB8000]"
             >
               <Radio className="h-4 w-4" aria-hidden="true" />
               Start BLE Advertising
@@ -265,7 +268,7 @@ export function CameraView({
               type="button"
               onClick={onStopAdvertising}
               data-testid="ble-stop-advertise-btn"
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/25"
+              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[#FF9500]/15 px-4 text-[15px] font-semibold text-[#C76E00] transition hover:bg-[#FF9500]/25"
             >
               <Radio className="h-4 w-4" aria-hidden="true" />
               {bleState === 'connected' ? `Connected: ${peerName ?? 'iPad'}` : 'Advertising (Stop)'}
@@ -277,7 +280,7 @@ export function CameraView({
               type="button"
               onClick={onOpenPreview}
               data-testid="open-preview-btn"
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-600 bg-slate-800 px-4 text-sm font-semibold text-slate-100 transition hover:bg-slate-700"
+              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[var(--color-fill-secondary)] px-4 text-[15px] font-medium text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)]"
             >
               <Crosshair className="h-4 w-4" aria-hidden="true" />
               {atNet ? 'Show Camera' : 'Show Camera to Calibrate'}
@@ -289,7 +292,7 @@ export function CameraView({
               type="button"
               onClick={onStartCapture}
               data-testid="start-capture-btn"
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-red-600 px-4 text-sm font-bold text-white transition hover:bg-red-500"
+              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[var(--color-brand-red)] px-4 text-[15px] font-semibold text-white transition hover:bg-[var(--color-brand-red-dark)]"
             >
               <Camera className="h-4 w-4" aria-hidden="true" />
               Start Capture ({fps} fps)
@@ -299,7 +302,7 @@ export function CameraView({
               type="button"
               onClick={onStopCapture}
               data-testid="stop-capture-btn"
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-red-500/50 bg-red-600/20 px-4 text-sm font-bold text-red-200 transition hover:bg-red-600/30"
+              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[var(--color-brand-red)]/12 px-4 text-[15px] font-semibold text-[var(--color-brand-red-dark)] transition hover:bg-[var(--color-brand-red)]/20"
             >
               <Square className="h-4 w-4" aria-hidden="true" />
               Stop Capture
@@ -326,43 +329,43 @@ export function CameraView({
               // Close up, a faster shutter keeps spinning dots sharp.
               if (placement !== id) onChangeConfig({ ...config, placement: id, shutterDenominator: id === 'net' ? 4000 : 2000 });
             }}
-            className={`min-h-[44px] cursor-pointer rounded-xl border px-4 py-2 text-left transition ${
-              placement === id ? 'border-red-500 bg-red-600/20' : 'border-slate-700 bg-slate-900 hover:bg-slate-800'
+            className={`min-h-[44px] cursor-pointer rounded-[12px] border px-4 py-2.5 text-left transition ${
+              placement === id
+                ? 'border-[var(--color-brand-red)] bg-[var(--color-brand-red)]/8'
+                : 'border-[var(--color-separator)] bg-white hover:bg-[var(--color-fill-tertiary)]'
             }`}
           >
-            <span className="block text-sm font-bold text-white">{title}</span>
-            <span className="block text-xs text-slate-400">{detail}</span>
+            <span className="block text-[15px] font-semibold text-[var(--color-text-primary)]">{title}</span>
+            <span className="block text-[13px] text-[var(--color-text-secondary)]">{detail}</span>
           </button>
         ))}
       </section>
 
-      {/* Calibration Viewport + Settings */}
+      {/* Calibration viewport + settings */}
       <section className="grid gap-5 lg:grid-cols-3">
         <div
           ref={calibrationRef}
-          className="arena-card flex flex-col gap-3 rounded-2xl p-4 lg:col-span-2 phone-landscape:grid phone-landscape:grid-cols-[minmax(0,1fr)_9.5rem] phone-landscape:grid-rows-[auto_1fr]"
+          className="arena-card flex flex-col gap-3 rounded-[16px] p-4 lg:col-span-2 phone-landscape:grid phone-landscape:grid-cols-[minmax(0,1fr)_9.5rem] phone-landscape:grid-rows-[auto_1fr]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 phone-landscape:col-start-2">
             <button
               type="button"
               onClick={capturing ? onStopCapture : onStartCapture}
               data-testid="quick-capture-btn"
-              className="hidden min-h-[44px] w-full cursor-pointer items-center justify-center rounded-xl bg-red-600 px-3 text-sm font-bold text-white phone-landscape:flex"
+              className="hidden min-h-[44px] w-full cursor-pointer items-center justify-center rounded-[11px] bg-[var(--color-brand-red)] px-3 text-[15px] font-semibold text-white phone-landscape:flex"
             >
               {capturing ? 'Stop Capture' : 'Start Capture'}
             </button>
             <div className="flex items-center gap-2 phone-landscape:hidden">
-              <Crosshair className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-              <h2 className="font-display text-lg font-bold uppercase tracking-wider text-white">
-                {atNet ? 'Set Up With a Ball' : `3-Point Table Calibration (${ITTF_TABLE_LENGTH_M} m)`}
+              <Crosshair className="h-4 w-4 text-[#007AFF]" aria-hidden="true" />
+              <h2 className="font-display text-[17px] font-semibold tracking-tight text-[var(--color-text-primary)]">
+                {atNet ? 'Set up with a ball' : `3-Point Table Calibration (${ITTF_TABLE_LENGTH_M} m)`}
               </h2>
             </div>
             <span
               data-testid="calibration-status-badge"
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
-                cal.isValid
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'bg-red-500/20 text-red-300'
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[13px] font-semibold ${
+                cal.isValid ? 'bg-[#34C759]/15 text-[#248A3D]' : 'bg-[#FF3B30]/15 text-[#D70015]'
               }`}
             >
               {cal.isValid ? (
@@ -387,23 +390,23 @@ export function CameraView({
               height={FRAME_H}
               onClick={handleCanvasClick}
               data-testid="calibration-canvas"
-              className={`w-full rounded-xl border ${
-                activeMarker ? 'cursor-crosshair border-amber-400' : 'border-slate-700'
+              className={`w-full rounded-[12px] border ${
+                activeMarker ? 'cursor-crosshair border-[#FF9500]' : 'border-[var(--color-separator)]'
               }`}
             />
             {isNative && cameraOn && (
-              <div className="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-center gap-2 text-sm font-bold">
+              <div className="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-center gap-2 text-sm font-semibold">
                 <span
                   role="status"
                   data-testid="live-status"
-                  className={`rounded-lg px-3 py-1.5 ${
-                    ballSeen ? 'bg-emerald-500 text-slate-950' : 'bg-slate-950/80 text-slate-100'
+                  className={`rounded-[10px] px-3 py-1.5 ${
+                    ballSeen ? 'bg-[#34C759] text-white' : 'bg-black/65 text-white backdrop-blur-sm'
                   }`}
                 >
                   {liveStatus}
                 </span>
                 {capturing && (liveShot || missReason) && (
-                  <span className="rounded-lg bg-slate-950/80 px-3 py-1.5 text-white tabular-nums" data-testid="live-result">
+                  <span className="rounded-[10px] bg-black/65 px-3 py-1.5 text-white tabular-nums backdrop-blur-sm" data-testid="live-result">
                     {missReason ??
                       `${liveShot!.speedKmh.toFixed(1)} km/h · ${
                         hasSpinReading(liveShot!) ? `${liveShot!.spinRps.toFixed(1)} rps` : 'spin not readable'
@@ -411,12 +414,12 @@ export function CameraView({
                   </span>
                 )}
                 {captureStats && (
-                  <span className="rounded-lg bg-slate-950/80 px-3 py-1.5 text-xs text-slate-300 tabular-nums" data-testid="live-stats">
+                  <span className="rounded-[10px] bg-black/65 px-3 py-1.5 text-xs text-white/85 tabular-nums backdrop-blur-sm" data-testid="live-stats">
                     {captureStats.measuredFps} fps · ISO {captureStats.iso}
                   </span>
                 )}
                 {captureStats?.tooDark && (
-                  <span className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs text-slate-950">
+                  <span className="rounded-[10px] bg-[#FF9500] px-3 py-1.5 text-xs font-semibold text-black">
                     Too dark: add light or use a slower shutter
                   </span>
                 )}
@@ -432,11 +435,11 @@ export function CameraView({
                   onClick={onSetUpWithBall}
                   disabled={!cameraOn || settingUp}
                   data-testid="ball-setup-btn"
-                  className="min-h-[44px] cursor-pointer rounded-lg border border-amber-400 bg-amber-500/25 px-3 text-xs font-bold text-amber-100 transition hover:bg-amber-500/35 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="min-h-[44px] cursor-pointer rounded-[10px] bg-[#FF9500]/15 px-3 text-[13px] font-semibold text-[#C76E00] transition hover:bg-[#FF9500]/25 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {settingUp ? 'Focusing on the ball...' : ballSetup ? 'Set Up Again' : 'Set Up With Ball'}
                 </button>
-                <p className="text-xs text-slate-300" data-testid="ball-setup-help">
+                <p className="text-[13px] text-[var(--color-text-secondary)]" data-testid="ball-setup-help">
                   {!ballSetup
                     ? 'Open the camera and rest a ball in the circle, about 10 cm from the net and off the white lines. Keep it still.'
                     : ballSetup.dotsSeen < 3
@@ -454,10 +457,10 @@ export function CameraView({
                   type="button"
                   onClick={() => setActiveMarker(key)}
                   data-testid={`cal-btn-${key}`}
-                  className={`min-h-[40px] cursor-pointer rounded-lg border px-3 text-xs font-bold transition ${
+                  className={`min-h-[40px] cursor-pointer rounded-[10px] border px-3 text-[13px] font-semibold transition ${
                     activeMarker === key
-                      ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                      : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      ? 'border-[#FF9500] bg-[#FF9500]/15 text-[#C76E00]'
+                      : 'border-[var(--color-separator)] bg-white text-[var(--color-text-primary)] hover:bg-[var(--color-fill-tertiary)]'
                   }`}
                 >
                   {label}
@@ -465,39 +468,39 @@ export function CameraView({
               );
             })}
             {!atNet && (
-              <span className="ml-auto text-xs text-slate-400 tabular-nums phone-landscape:ml-0" data-testid="calibration-metrics">
+              <span className="ml-auto text-[13px] text-[var(--color-text-secondary)] tabular-nums phone-landscape:ml-0" data-testid="calibration-metrics">
                 Tilt: {((cal.tiltAngleRad * 180) / Math.PI).toFixed(1)}° · Ball r: {cal.ballRadiusPx.toFixed(1)} px
               </span>
             )}
           </div>
 
           {isNative && portrait && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+            <div className="rounded-[10px] bg-[#FF9500]/12 p-2.5 text-[13px] text-[#C76E00]">
               Mount the phone in landscape. Calibration only holds for the orientation it was made in.
             </div>
           )}
 
           {cal.warnings.length > 0 && (
-            <div className="col-span-full rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+            <div className="col-span-full rounded-[10px] bg-[#FF9500]/12 p-2.5 text-[13px] text-[#C76E00]">
               {cal.warnings.join(' · ')}
             </div>
           )}
         </div>
 
-        {/* Camera Tuning & Test Broadcast */}
-        <div className="arena-card flex flex-col gap-4 rounded-2xl p-4">
-          <h2 className="font-display text-lg font-bold uppercase tracking-wider text-white">
+        {/* Sensor tuning & test broadcast */}
+        <div className="arena-card flex flex-col gap-4 rounded-[16px] p-4">
+          <h2 className="font-display text-[17px] font-semibold tracking-tight text-[var(--color-text-primary)]">
             Sensor Settings
           </h2>
 
-          <label className="flex flex-col gap-1 text-xs text-slate-300">
-            <span>Capture Frame Rate (FPS)</span>
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
+            <span>Capture frame rate (FPS)</span>
             <select
               value={fps}
               disabled={mode !== 'off'}
               onChange={(e) => onChangeConfig({ ...config, fps: Number(e.target.value) })}
               data-testid="camera-fps-select"
-              className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white"
+              className={SELECT_CLASS}
             >
               <option value={240}>240 fps (iPhone 15+ Spin Mode)</option>
               <option value={120}>120 fps (Low Light, Spin Often Uncertain)</option>
@@ -505,13 +508,13 @@ export function CameraView({
             </select>
           </label>
 
-          <label className="flex flex-col gap-1 text-xs text-slate-300">
-            <span>Manual Shutter Lock</span>
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
+            <span>Manual shutter lock</span>
             <select
               value={shutterDenominator}
               onChange={(e) => onChangeConfig({ ...config, shutterDenominator: Number(e.target.value) })}
               data-testid="camera-shutter-select"
-              className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white"
+              className={SELECT_CLASS}
             >
               <option value={4000}>1 / 4000 s (Net Camera, Bright Light)</option>
               <option value={2000}>1 / 2000 s (Whole Table)</option>
@@ -519,33 +522,31 @@ export function CameraView({
             </select>
           </label>
 
-          <label className="flex flex-col gap-1 text-xs text-slate-300">
-            <span>Ball Markings</span>
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
+            <span>Ball markings</span>
             <select
               value={ballMarkingsMode}
               onChange={(e) =>
                 onChangeConfig({ ...config, ballMarkingsMode: e.target.value as BallMarkingsMode })
               }
               data-testid="camera-ball-mode-select"
-              className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white"
+              className={SELECT_CLASS}
             >
               <option value="spinsight-dotted">Spinsight Dotted (Speed + Spin)</option>
               <option value="standard-plain">Standard Plain (Speed Only)</option>
             </select>
           </label>
 
-          <div className="mt-auto flex flex-col gap-2 border-t border-slate-800 pt-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Connection Test
-            </h3>
-            <p className="text-xs text-slate-400">
+          <div className="mt-auto flex flex-col gap-2 border-t border-[var(--color-separator)] pt-4">
+            <h3 className="ios-section-header">Connection test</h3>
+            <p className="text-[13px] text-[var(--color-text-secondary)]">
               Sends a made-up shot to check the Bluetooth link. Real shots are sent by themselves while capturing.
             </p>
             <select
               value={preset}
               onChange={(e) => setPreset(e.target.value as ShotPreset)}
               data-testid="camera-test-preset"
-              className="min-h-[40px] rounded-lg border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-white"
+              className={SELECT_CLASS}
             >
               <option value="topspin-loop">Topspin Loop (~72 km/h, 104 rps)</option>
               <option value="heavy-backspin">Heavy Backspin (~38 km/h, 78 rps)</option>
@@ -556,13 +557,13 @@ export function CameraView({
               type="button"
               onClick={handleFireTestShot}
               data-testid="broadcast-test-shot-btn"
-              className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 text-sm font-bold text-white transition hover:bg-cyan-500"
+              className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-[11px] bg-[#007AFF] px-4 text-[15px] font-semibold text-white transition hover:bg-[#0062CC]"
             >
               <Send className="h-4 w-4" aria-hidden="true" />
               Send Made-Up Shot to iPad
             </button>
-            <p className="text-xs text-slate-400 tabular-nums" data-testid="camera-sent-count">
-              Packets sent: <strong className="text-white">{sentCount}</strong>
+            <p className="text-[13px] text-[var(--color-text-secondary)] tabular-nums" data-testid="camera-sent-count">
+              Packets sent: <strong className="font-semibold text-[var(--color-text-primary)]">{sentCount}</strong>
               {undeliveredCount > 0 ? ` · Not delivered: ${undeliveredCount}` : ''}
               {lastSentShot
                 ? ` · Last: ${lastSentShot.speedKmh.toFixed(1)} km/h / ${lastSentShot.spinRps.toFixed(1)} rps`
