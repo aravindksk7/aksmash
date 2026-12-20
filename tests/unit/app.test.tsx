@@ -186,4 +186,20 @@ describe('App on a device', () => {
     await emit.shot({ ...generateSimulatedShot(), spinRps: 0, spinType: 'no-spin', confidence: 0 });
     expect(screen.getByTestId('hero-spin-value').textContent).toBe('--');
   });
+
+  it('drops a Bluetooth or camera warning once the problem is over, but keeps unrelated ones', async () => {
+    render(<App />);
+    const problem = (name: string, data: unknown[]) => act(async () => device.on[name](...(data as never[])));
+
+    await problem('state', ['error', undefined, 'Bluetooth is off.']);
+    expect(screen.getByText('Bluetooth is off.')).toBeTruthy();
+    await problem('state', ['connected', 'AKSmash-Cam', undefined]);
+    expect(screen.queryByText('Bluetooth is off.')).toBeNull();
+
+    await problem('captureState', [{ state: 'interrupted', message: 'Camera interrupted.' }]);
+    await emit.state('connected');
+    expect(screen.getByText('Camera interrupted.')).toBeTruthy();
+    await problem('captureState', [{ state: 'running' }]);
+    expect(screen.queryByText('Camera interrupted.')).toBeNull();
+  });
 });

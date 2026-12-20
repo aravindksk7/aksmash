@@ -158,11 +158,23 @@ export default function App() {
     const transport = createBleTransport();
     transportRef.current = transport;
 
+    // Shows a device's warning, and takes that same warning down once the device reports it recovered.
+    const deviceNotice = () => {
+      let shown: string | null = null;
+      return (message: string | undefined, recovered: boolean) => {
+        const previous = shown;
+        if (message) setNotice((shown = message));
+        else if (recovered) setNotice((current) => (current === previous ? null : current));
+      };
+    };
+    const bluetoothNotice = deviceNotice();
+    const cameraNotice = deviceNotice();
+
     const unsubscribe = [
       transport.onStateChange((state, peer, message) => {
         setBleState(state);
         if (peer) setPeerName(peer);
-        if (message) setNotice(message);
+        bluetoothNotice(message, state !== 'error');
         if (state === 'disconnected' || state === 'idle') setPeerName(null);
         if (state !== 'connected') setRemoteCameraStatus(null);
       }),
@@ -196,7 +208,7 @@ export default function App() {
         void broadcastShot(shot);
       }),
       AKSmashCameraService.onCaptureState(({ state, message }) => {
-        if (message) setNotice(message);
+        cameraNotice(message, state === 'running');
         if (state === 'error') setCameraMode('off');
         const running = latest.current.cameraMode === 'capturing' ? 'searching' : 'idle';
         setTrackingState(state === 'running' ? running : 'error');
