@@ -42,6 +42,8 @@ type CameraViewProps = {
   lastRemoteCommand: string | null;
   onStartAdvertising: () => void;
   onStopAdvertising: () => void;
+  settingUp: boolean;
+  onSetUpWithBall: () => void;
   onChangeConfig: (config: CameraConfig) => void;
   onOpenPreview: () => void;
   onStartCapture: () => void;
@@ -82,13 +84,16 @@ export function CameraView({
   lastRemoteCommand,
   onStartAdvertising,
   onStopAdvertising,
+  settingUp,
+  onSetUpWithBall,
   onChangeConfig,
   onOpenPreview,
   onStartCapture,
   onStopCapture,
   onBroadcastShot,
 }: CameraViewProps) {
-  const { fps, shutterDenominator, ballMarkingsMode, points } = config;
+  const { fps, shutterDenominator, ballMarkingsMode, points, placement, ballSetup } = config;
+  const atNet = placement === 'net';
   const capturing = mode === 'capturing';
   const portrait = useIsPortrait();
   const [activeMarker, setActiveMarker] = useState<CalPointKey | null>(null);
@@ -149,6 +154,19 @@ export function CameraView({
       }
     }
 
+    if (atNet) {
+      // Where to rest the ball, and once measured, the ball itself.
+      ctx.strokeStyle = ballSetup ? '#10B981' : '#F59E0B';
+      ctx.lineWidth = 3;
+      ctx.setLineDash(ballSetup ? [] : [8, 6]);
+      ctx.beginPath();
+      if (ballSetup) ctx.arc(ballSetup.xPx, ballSetup.yPx, ballSetup.radiusPx + 4, 0, Math.PI * 2);
+      else ctx.arc(FRAME_W / 2, FRAME_H / 2, FRAME_H / 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      return;
+    }
+
     // Table surface line
     ctx.strokeStyle = '#38BDF8';
     ctx.lineWidth = 5;
@@ -186,7 +204,7 @@ export function CameraView({
       ctx.textAlign = 'center';
       ctx.fillText(m.label, m.p.x, m.p.y - 14);
     }
-  }, [points, activeMarker, preview]);
+  }, [points, activeMarker, preview, atNet, ballSetup]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!activeMarker) return;
@@ -262,7 +280,7 @@ export function CameraView({
               className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-600 bg-slate-800 px-4 text-sm font-semibold text-slate-100 transition hover:bg-slate-700"
             >
               <Crosshair className="h-4 w-4" aria-hidden="true" />
-              Show Camera to Calibrate
+              {atNet ? 'Show Camera' : 'Show Camera to Calibrate'}
             </button>
           )}
 
@@ -290,6 +308,34 @@ export function CameraView({
         </div>
       </section>
 
+      <section className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Where the phone stands">
+        {(
+          [
+            ['net', 'Net Camera', 'Speed and spin. Phone 50-100 cm from the ball, near the net.'],
+            ['table', 'Whole Table', 'Mostly speed. Phone about 2 m back, seeing both table ends.'],
+          ] as const
+        ).map(([id, title, detail]) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={placement === id}
+            data-testid={`placement-${id}`}
+            onClick={() => {
+              setActiveMarker(null);
+              // Close up, a faster shutter keeps spinning dots sharp.
+              if (placement !== id) onChangeConfig({ ...config, placement: id, shutterDenominator: id === 'net' ? 4000 : 2000 });
+            }}
+            className={`min-h-[44px] cursor-pointer rounded-xl border px-4 py-2 text-left transition ${
+              placement === id ? 'border-red-500 bg-red-600/20' : 'border-slate-700 bg-slate-900 hover:bg-slate-800'
+            }`}
+          >
+            <span className="block text-sm font-bold text-white">{title}</span>
+            <span className="block text-xs text-slate-400">{detail}</span>
+          </button>
+        ))}
+      </section>
+
       {/* Calibration Viewport + Settings */}
       <section className="grid gap-5 lg:grid-cols-3">
         <div
@@ -308,7 +354,7 @@ export function CameraView({
             <div className="flex items-center gap-2 phone-landscape:hidden">
               <Crosshair className="h-4 w-4 text-cyan-400" aria-hidden="true" />
               <h2 className="font-display text-lg font-bold uppercase tracking-wider text-white">
-                3-Point Table Calibration ({ITTF_TABLE_LENGTH_M} m)
+                {atNet ? 'Set Up With a Ball' : `3-Point Table Calibration (${ITTF_TABLE_LENGTH_M} m)`}
               </h2>
             </div>
             <span
@@ -324,7 +370,13 @@ export function CameraView({
               ) : (
                 <TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {cal.isValid ? `Valid · ${cal.pixelsPerMeter.toFixed(1)} px/m` : 'Invalid Calibration'}
+              {atNet
+                ? ballSetup
+                  ? `Focus locked · ${ballSetup.dotsSeen} dots seen`
+                  : 'Not set up yet'
+                : cal.isValid
+                  ? `Valid · ${cal.pixelsPerMeter.toFixed(1)} px/m`
+                  : 'Invalid Calibration'}
             </span>
           </div>
 
@@ -365,7 +417,7 @@ export function CameraView({
                 )}
                 {captureStats?.tooDark && (
                   <span className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs text-slate-950">
-                    Too dark: add light or use 1/1000 s
+                    Too dark: add light or use a slower shutter
                   </span>
                 )}
               </div>
@@ -373,7 +425,27 @@ export function CameraView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 phone-landscape:col-start-2 phone-landscape:flex-col phone-landscape:items-stretch">
-            {(['leftEdge', 'netTop', 'rightEdge'] as CalPointKey[]).map((key) => {
+            {atNet && (
+              <>
+                <button
+                  type="button"
+                  onClick={onSetUpWithBall}
+                  disabled={!cameraOn || settingUp}
+                  data-testid="ball-setup-btn"
+                  className="min-h-[44px] cursor-pointer rounded-lg border border-amber-400 bg-amber-500/25 px-3 text-xs font-bold text-amber-100 transition hover:bg-amber-500/35 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {settingUp ? 'Focusing on the ball...' : ballSetup ? 'Set Up Again' : 'Set Up With Ball'}
+                </button>
+                <p className="text-xs text-slate-300" data-testid="ball-setup-help">
+                  {!ballSetup
+                    ? 'Open the camera and rest a ball in the circle, about 10 cm from the net and off the white lines. Keep it still.'
+                    : ballSetup.dotsSeen < 3
+                      ? 'Few dots are visible, so spin may not read. Move the phone closer, turn the ball or add light, then set up again.'
+                      : 'Ready. Take the ball away and start capture. Set up again if the phone moves.'}
+                </p>
+              </>
+            )}
+            {!atNet && (['leftEdge', 'netTop', 'rightEdge'] as CalPointKey[]).map((key) => {
               const label =
                 key === 'leftEdge' ? 'Place Left Edge' : key === 'netTop' ? 'Place Net Top' : 'Place Right Edge';
               return (
@@ -392,9 +464,11 @@ export function CameraView({
                 </button>
               );
             })}
-            <span className="ml-auto text-xs text-slate-400 tabular-nums phone-landscape:ml-0" data-testid="calibration-metrics">
-              Tilt: {((cal.tiltAngleRad * 180) / Math.PI).toFixed(1)}° · Ball r: {cal.ballRadiusPx.toFixed(1)} px
-            </span>
+            {!atNet && (
+              <span className="ml-auto text-xs text-slate-400 tabular-nums phone-landscape:ml-0" data-testid="calibration-metrics">
+                Tilt: {((cal.tiltAngleRad * 180) / Math.PI).toFixed(1)}° · Ball r: {cal.ballRadiusPx.toFixed(1)} px
+              </span>
+            )}
           </div>
 
           {isNative && portrait && (
@@ -439,8 +513,8 @@ export function CameraView({
               data-testid="camera-shutter-select"
               className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white"
             >
-              <option value={4000}>1 / 4000 s (Bright LED Arena)</option>
-              <option value={2000}>1 / 2000 s (Recommended Club)</option>
+              <option value={4000}>1 / 4000 s (Net Camera, Bright Light)</option>
+              <option value={2000}>1 / 2000 s (Whole Table)</option>
               <option value={1000}>1 / 1000 s (Dim Hall)</option>
             </select>
           </label>

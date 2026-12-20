@@ -12,7 +12,7 @@ const device = vi.hoisted(() => {
     on[name] = cb;
     return () => {};
   };
-  return { on, listen, startCapture: vi.fn(), updateSettings: vi.fn(), sent: [] as unknown[], statuses: [] as unknown[], delivered: true };
+  return { on, listen, startCapture: vi.fn(), updateSettings: vi.fn(), setUpWithBall: vi.fn(), sent: [] as unknown[], statuses: [] as unknown[], delivered: true };
 });
 
 vi.mock('../../src/native/aksmashBridge', () => ({
@@ -42,6 +42,7 @@ vi.mock('../../src/native/aksmashBridge', () => ({
     startCapture: device.startCapture,
     stopCapture: async () => {},
     updateSettings: device.updateSettings,
+    setUpWithBall: device.setUpWithBall,
     onStroke: device.listen('stroke'),
     onCaptureState: device.listen('captureState'),
     onPreviewFrame: device.listen('preview'),
@@ -227,5 +228,39 @@ describe('App on a device', () => {
     await emit.stroke({ ...stroke, samples: idealSamples({ rps: 0, axis: [0, 0, -1], fps: 240, speedMs: 1 }) });
     expect(screen.getByTestId('live-result').textContent).toContain('not at a ball');
     expect(device.sent).toHaveLength(0);
+  });
+
+  it('holds the focus found while setting up with a ball', async () => {
+    device.setUpWithBall.mockResolvedValue({
+      xPx: 960, yPx: 540, radiusPx: 36, pitchRad: 0.5, lensPosition: 0.62, dotsSeen: 6, frameWidth: 1920, frameHeight: 1080,
+    });
+    render(<App />);
+    open('camera');
+    fireEvent.click(screen.getByTestId('placement-net'));
+    await act(async () => fireEvent.click(screen.getByTestId('open-preview-btn')));
+    await act(async () => fireEvent.click(screen.getByTestId('ball-setup-btn')));
+    await act(async () => fireEvent.click(screen.getByTestId('start-capture-btn')));
+    expect(device.startCapture.mock.lastCall![0]).toMatchObject({
+      tracking: true,
+      lensPosition: 0.62,
+      calibration: { isValid: true, scaleFromBall: true, ballRadiusPx: 12, pitchRad: 0.5 },
+    });
+  });
+
+  it('says so when no ball is found, and keeps the old setup out of use', async () => {
+    device.setUpWithBall
+      .mockResolvedValueOnce({
+        xPx: 960, yPx: 540, radiusPx: 36, pitchRad: 0.5, lensPosition: 0.62, dotsSeen: 6, frameWidth: 1920, frameHeight: 1080,
+      })
+      .mockRejectedValueOnce(new Error('No ball found in the circle.'));
+    render(<App />);
+    open('camera');
+    fireEvent.click(screen.getByTestId('placement-net'));
+    await act(async () => fireEvent.click(screen.getByTestId('open-preview-btn')));
+    await act(async () => fireEvent.click(screen.getByTestId('ball-setup-btn')));
+    expect(screen.getByTestId('calibration-status-badge').textContent).toContain('Focus locked');
+    await act(async () => fireEvent.click(screen.getByTestId('ball-setup-btn')));
+    expect(screen.getByRole('alert').textContent).toContain('No ball found');
+    expect(screen.getByTestId('calibration-status-badge').textContent).toContain('Not set up');
   });
 });

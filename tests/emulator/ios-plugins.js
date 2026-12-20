@@ -1,19 +1,36 @@
 // Stands in for the iOS side of the app in a desktop browser, so the app runs its real native code
 // path. Injected before the page loads with { role, strokes }; see scripts/emulate.mjs.
 // Not emulated: AVFoundation, CoreBluetooth, iOS permission and pairing prompts, device performance.
-window.installIosEmulator = ({ role, strokes }) => {
+window.installIosEmulator = ({ role, strokes: tableStrokes, net }) => {
+  const strokes = [...tableStrokes, ...net.strokes];
   const listeners = []; // { id, plugin, event, callback }
   const emit = (plugin, event, data) => {
     for (const l of [...listeners]) if (l.plugin === plugin && l.event === event) l.callback(data);
   };
 
   // --- Camera: draws the table the recorded strokes were filmed at, and replays those strokes.
-  const camera = { on: false, tracking: false, timer: 0 };
+  const camera = { on: false, tracking: false, close: false, timer: 0 };
   const picture = document.createElement('canvas');
   picture.width = 960;
   picture.height = 540;
   const drawPicture = (ball) => {
     const g = picture.getContext('2d');
+    if (camera.close) {
+      // Looking down at the table beside the net, with a ball resting there until capture starts.
+      g.fillStyle = '#1b5fa8';
+      g.fillRect(0, 0, 960, 540);
+      g.fillStyle = '#f4f6f8';
+      g.fillRect(0, 60, 960, 14);
+      g.fillRect(478, 74, 4, 466);
+      const at = ball ?? (camera.tracking ? null : { xPx: net.setup.xPx * 3, yPx: net.setup.yPx * 3, radiusPx: net.setup.radiusPx * 3 });
+      if (at) {
+        g.beginPath();
+        g.arc(at.xPx / 2, at.yPx / 2, at.radiusPx / 2, 0, 7);
+        g.fill();
+      }
+      emit('AKSmashCamera', 'previewFrame', { jpegBase64: picture.toDataURL('image/jpeg', 0.7).split(',')[1] });
+      return;
+    }
     g.fillStyle = '#39424e';
     g.fillRect(0, 0, 960, 540);
     g.fillStyle = '#8a6b4d';
@@ -126,8 +143,9 @@ window.installIosEmulator = ({ role, strokes }) => {
         hasManualShutter: true,
         isNative: true,
       }),
-      startCapture: ({ fps, tracking }) => {
+      startCapture: ({ fps, tracking, calibration }) => {
         stopCamera();
+        camera.close = !!calibration.scaleFromBall;
         camera.on = true;
         camera.tracking = tracking;
         camera.timer = setInterval(() => drawPicture(), tracking ? 2000 : 300);
@@ -138,7 +156,15 @@ window.installIosEmulator = ({ role, strokes }) => {
         stopCamera();
         return { stopped: true };
       },
-      updateSettings: () => {},
+      updateSettings: ({ calibration }) => {
+        camera.close = !!calibration.scaleFromBall;
+      },
+      setUpWithBall: async () => {
+        await new Promise((done) => setTimeout(done, 400));
+        const { xPx, yPx, radiusPx, pitchRad } = net.setup;
+        const k = 1920 / 640;
+        return { xPx: xPx * k, yPx: yPx * k, radiusPx: radiusPx * k, pitchRad, lensPosition: 0.6, dotsSeen: 5, frameWidth: 1920, frameHeight: 1080 };
+      },
     },
     AKSmashBluetooth: {
       startAdvertising: () => {
@@ -240,7 +266,7 @@ window.installIosEmulator = ({ role, strokes }) => {
     bar.append('EMULATOR');
     if (role === 'camera') {
       strokes.forEach((s, i) =>
-        button(`Hit ${s.name} ${Math.round(s.speedKmh)} km/h ${s.spinRps} rps`, () =>
+        button(`${i < tableStrokes.length ? 'Table' : 'Net'}: ${s.name} ${Math.round(s.speedKmh)} km/h ${s.spinRps} rps`, () =>
           note(hit(i) ? `Played ${s.name}` : 'Start capture first: the camera is not tracking.')
         )
       );

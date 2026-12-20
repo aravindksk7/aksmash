@@ -227,14 +227,17 @@ export function computeSpeedMetrics(
   }
 
   const vx = median(vxList);
-  const vy = median(vyList);
+  // Looking down at the ball foreshortens its rise and fall.
+  const vy = median(vyList) / Math.cos(cal.pitchRad ?? 0);
   const speedMs = Math.hypot(vx, vy);
   const speedKmh = speedMs * 3.6;
   const speedMph = speedKmh * KMH_TO_MPH;
   const launchAngleDeg = (Math.atan2(vy, Math.abs(vx) || 1e-6) * 180) / Math.PI;
 
   let netClearanceCm = 0;
-  if (netHeightsM.length > 0) {
+  if (cal.scaleFromBall) {
+    // A close-up has no view of the net to compare with.
+  } else if (netHeightsM.length > 0) {
     netClearanceCm = median(netHeightsM) * 100;
   } else {
     // Interpolate y at x=0 using median trajectory
@@ -427,7 +430,14 @@ function fitVerticalAcceleration(samples: BallFrameSample[], cal: CalibrationPro
   if (rms * cal.pixelsPerMeter > 1.5) return null;
   // Standard error of the second derivative of a quadratic fit over n even samples.
   const stdErr = (rms * Math.sqrt(720 / pts.length)) / (span * span);
-  return stdErr < 8 ? (2 * c[2]) / (span * span) : null;
+  return stdErr < 8 ? (2 * c[2]) / (span * span) / Math.cos(cal.pitchRad ?? 0) : null;
+}
+
+/** Turns a rotation seen by a camera that looks down by `pitch` into level table axes. */
+function levelAxis(v: Vec3, pitch: number): Vec3 {
+  const c = Math.cos(pitch);
+  const s = Math.sin(pitch);
+  return [v[0], v[1] * c + v[2] * s, v[2] * c - v[1] * s];
 }
 
 /** Vertical Magnus acceleration (m/s², up positive) for a given spin. */
@@ -506,12 +516,13 @@ export function estimateSpinFromSamples(
     clamp(fit.score / 0.8, 0, 1) * clamp(fit.margin / 0.2, 0, 1) * clamp(fit.matched / 20, 0, 1);
 
   // Frames only show rotation modulo one turn: w and its long-way-round twin look identical.
-  let omega = fit.w.map((v) => v / dtSec) as Vec3;
+  const pitch = cal?.pitchRad ?? 0;
+  let omega = levelAxis(scale3(fit.w, 1 / dtSec), pitch);
   const flightDirX = samples[samples.length - 1].xPx - samples[0].xPx;
   const angle = norm3(fit.w);
   const aliasRps = (2 * Math.PI - angle) / dtSec / (2 * Math.PI);
   if (angle > 1e-3 && aliasRps <= MAX_PLAUSIBLE_SPIN_RPS) {
-    const alias = fit.w.map((v) => (v * (1 - (2 * Math.PI) / angle)) / dtSec) as Vec3;
+    const alias = scale3(omega, 1 - (2 * Math.PI) / angle);
     const ay = cal ? fitVerticalAcceleration(samples, cal) : null;
     let resolved = false;
     if (cal && ay !== null) {

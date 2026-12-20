@@ -172,6 +172,104 @@ func flyTinted(_ chroma: [UInt8]) -> Int {
 check(flyTinted(skin) == 0, "a round, skin-coloured fist is not a ball")
 check(flyTinted(white) == 1, "the same shape in white is")
 
+print("net camera")
+// The phone is about 75 cm from the ball and looks down at it.
+let nearR = 36.0, nearPpm = nearR / 0.02, pitch = 35 * Double.pi / 180
+let netScene: [UInt8] = {
+    var px = [UInt8](repeating: 55, count: W * H)
+    for y in 0..<H { for x in 955..<962 { px[y * W + x] = 200 } }  // the table's white centre line
+    for y in 120..<150 { for x in 0..<W { px[y * W + x] = 215 } }  // net tape
+    return px
+}()
+
+/// Averages instants across the shutter time, as a sensor does, with the underside of the ball in shade.
+func netFrame(at s: Double, shutter: Double, axis: V3, rps: Double, path: (Double) -> (x: Double, y: Double)) -> [UInt8] {
+    var px = netScene
+    let steps = 6
+    let mid = path(s)
+    let reach = Int(nearR) + 30
+    let x0 = Int(mid.x) - reach, y0 = Int(mid.y) - reach
+    guard x0 < W, x0 + 2 * reach > 0, y0 >= 0, y0 + 2 * reach < H else { return px }
+    var light = [Double](repeating: 0, count: 4 * reach * reach)
+    func toLight(_ v: Double) -> Double { return pow(v / 255, 2.2) }
+    for k in 0..<steps {
+        let t = s + (Double(k) / Double(steps - 1) - 0.5) / shutter
+        let b = path(t)
+        let visible = pattern.map { rotate($0, axis, 2 * .pi * rps * t) }.filter { $0.2 > 0.1 }
+        for j in 0..<(2 * reach) {
+            for i in 0..<(2 * reach) {
+                let x = x0 + i, y = y0 + j
+                let u = (Double(x) - b.x) / nearR, v = (b.y - Double(y)) / nearR, d2 = u * u + v * v
+                var luma = x >= 0 && x < W ? Double(netScene[y * W + x]) : 55
+                if d2 <= 1 {
+                    let z = (1 - d2).squareRoot()
+                    luma = 150 + 75 * max(0, 0.8 * v + 0.6 * z)  // lit from above
+                    for q in visible where u * q.0 + v * q.1 + z * q.2 > cos(0.0875) { luma = 40 }  // 3.5 mm dots
+                }
+                light[j * 2 * reach + i] += toLight(luma) / Double(steps)
+            }
+        }
+    }
+    for j in 0..<(2 * reach) { for i in 0..<(2 * reach) where x0 + i >= 0 && x0 + i < W {
+        noise = noise &* 1664525 &+ 1013904223
+        let v = 255 * pow(light[j * 2 * reach + i], 1 / 2.2) + Double((noise >> 16) % 11) - 5
+        px[(y0 + j) * W + x0 + i] = UInt8(max(0, min(255, v)))
+    } }
+    return px
+}
+
+let resting = netFrame(at: 0, shutter: 4000, axis: (0, 0, -1), rps: 0) { _ in (1010, 560) }
+let found = resting.withUnsafeBufferPointer {
+    BallTracker.findRestingBall(luma: $0.baseAddress!, width: W, height: H, bytesPerRow: W)
+}
+check(found != nil, "finds the ball resting on the table")
+if let f = found {
+    check(hypot(f.xPx - 1010, f.yPx - 560) < 1.5 && abs(f.radiusPx / nearR - 1) < 0.04, "measures it (\(f.xPx), \(f.yPx), r \(f.radiusPx))")
+    check(f.dots.count >= 4, "sees its dots (\(f.dots.count))")
+}
+check(netScene.withUnsafeBufferPointer {
+    BallTracker.findRestingBall(luma: $0.baseAddress!, width: W, height: H, bytesPerRow: W)
+} == nil, "does not mistake the net or a line for a ball")
+
+var netFixture: [[String: Any]] = []
+for c in [
+    Case(name: "topspin", speedMs: 12, rps: 60, axis: (0, 0, -1), axisDeg: 0),
+    Case(name: "topspin", speedMs: 18, rps: 100, axis: (0, 0, -1), axisDeg: 0),
+    Case(name: "backspin", speedMs: 8, rps: 45, axis: (0, 0, 1), axisDeg: 180),
+    Case(name: "sidespin", speedMs: 8, rps: 35, axis: (0, 1, 0), axisDeg: 90),
+    Case(name: "no-spin", speedMs: 25, rps: 3, axis: (0, 0, -1), axisDeg: 0),
+] {
+    print("net \(c.name) \(c.rps) rps at \(c.speedMs) m/s")
+    let t = BallTracker()
+    t.calibration = TrackerCalibration(pixelsPerMeter: nearPpm / 3, tableYpx: 200, tiltAngleRad: 0, ballRadiusPx: nearR / 3, frameWidth: 640, isValid: true)
+    for i in 0..<10 { _ = feed(t, netScene, i) }
+    // World axes as seen by a camera that looks down by `pitch`.
+    let axis: V3 = (c.axis.0, c.axis.1 * cos(pitch) - c.axis.2 * sin(pitch), c.axis.1 * sin(pitch) + c.axis.2 * cos(pitch))
+    let w = 2 * Double.pi * c.rps
+    let lift = 0.5 * 1.2 * Double.pi * 0.0004 / (2 + c.speedMs / (w * 0.02)) * c.speedMs * c.speedMs / 0.0027
+    let ay = (9.81 - lift * c.axis.2) * cos(pitch)
+    let path = { (s: Double) in (x: -60 + c.speedMs * s * nearPpm, y: 420 + 0.5 * ay * s * s * nearPpm) }
+    let n = Int(Double(W + 120) / (c.speedMs * nearPpm) * 240)
+    var strokes: [[BallSample]] = []
+    for f in 0..<(n + 8) {
+        if let s = feed(t, netFrame(at: Double(f) / 240, shutter: 4000, axis: axis, rps: c.rps, path: path), 10 + f) { strokes.append(s) }
+    }
+    check(strokes.count == 1, "reports exactly one stroke (got \(strokes.map { $0.count }) of \(n) frames)")
+    guard let s = strokes.first else { continue }
+    let size = s.map { $0.minorRadiusPx }.sorted()[s.count / 2]
+    check(abs(size / nearR - 1) < 0.03, "blur does not change its size (\(s.map { ($0.minorRadiusPx * 10).rounded() / 10 }))")
+    check(s.allSatisfy { $0.dots.count >= 1 }, "sees dots in every frame (\(s.map { $0.dots.count }))")
+    netFixture.append([
+        "name": c.name, "speedKmh": c.speedMs * 3.6, "spinRps": c.rps, "spinAxisDeg": c.axisDeg,
+        "stroke": ["samples": s.map { $0.dictionary }, "frameWidth": W, "frameHeight": H, "fps": 240],
+    ])
+}
+if CommandLine.arguments.count > 1 && failures == 0 {
+    let setup: [String: Any] = ["xPx": 1010 / 3.0, "yPx": 560 / 3.0, "radiusPx": nearR / 3, "pitchRad": pitch]
+    let data = try! JSONSerialization.data(withJSONObject: ["setup": setup, "strokes": netFixture] as [String: Any], options: [.sortedKeys])
+    try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[1].replacingOccurrences(of: "swift-strokes", with: "swift-net-strokes")))
+}
+
 print("performance")
 let t = makeTracker()
 let busy = (0..<10).map { frame(ball: (500 + Double($0) * 40, 480), angle: Double($0)) }

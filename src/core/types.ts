@@ -29,6 +29,10 @@ export type CalibrationProfile = {
   frameHeight: number;
   isValid: boolean;
   warnings: string[];
+  /** Close-up set up from a ball: every shot is measured by the ball's own size. */
+  scaleFromBall?: boolean;
+  /** How far the camera looks down, in radians. Left out when it looks level across the table. */
+  pitchRad?: number;
 };
 
 export type BallFrameSample = {
@@ -36,6 +40,8 @@ export type BallFrameSample = {
   xPx: number;
   yPx: number;
   radiusPx: number;
+  /** Across its shorter side, which motion blur does not lengthen. */
+  minorRadiusPx?: number;
   dots: Point2D[];
 };
 

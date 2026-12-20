@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CoreMotion
 import Capacitor
 import CoreImage
 import UIKit
@@ -15,6 +16,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
         CAPPluginMethod(name: "startCapture", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopCapture", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "updateSettings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setUpWithBall", returnType: CAPPluginReturnPromise),
     ]
 
     private let captureSession = AVCaptureSession()
@@ -23,6 +25,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
     private let previewQueue = DispatchQueue(label: "com.aksmash.preview", qos: .utility)
     private let imageContext = CIContext()
     private let tracker = BallTracker()
+    private let motion = CMMotionManager()
 
     private var activeDevice: AVCaptureDevice?
     private var shutterDenominator = 2000
@@ -36,6 +39,10 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
     private var previewInFlight = false
     private var statsStartMs: Double = 0
     private var statsFrames = 0
+    /// Where the lens is held, or nil to let it focus by itself.
+    private var lensPosition: Float?
+    /// A ball setup in progress: the sightings so far and how many more frames to look at.
+    private var ballSearch: (call: CAPPluginCall, sightings: [BallSample], framesLeft: Int)?
 
     // MARK: - Lifecycle
 
@@ -136,6 +143,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
                     do {
                         self.readSettings(call)
                         try self.configureSession(requestedFps: requestedFps)
+                        self.applyFocus()
                         self.applyOrientation(orientation)
                         self.tracker.reset()
                         self.captureSession.startRunning()
@@ -145,6 +153,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
                         let hostNowMs = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) * 1000
                         self.epochOffsetMs = Date().timeIntervalSince1970 * 1000 - hostNowMs
                         self.wantsCapture = true
+                        self.motion.startDeviceMotionUpdates()
                         self.isTracking = tracking
                         self.lastPreviewMs = 0
                         self.statsStartMs = 0
@@ -168,10 +177,113 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
 
     @objc func updateSettings(_ call: CAPPluginCall) {
         visionQueue.async {
+            let heldLens = self.lensPosition
             self.readSettings(call)
             if let device = self.activeDevice { self.applyManualExposure(device: device) }
+            if self.lensPosition != heldLens && self.ballSearch == nil { self.applyFocus() }
             call.resolve()
         }
+    }
+
+    /// Focuses on a ball resting in the middle of the picture, holds that focus and measures the ball.
+    @objc func setUpWithBall(_ call: CAPPluginCall) {
+        visionQueue.async {
+            guard self.wantsCapture, let device = self.activeDevice else {
+                call.reject("Open the camera first.")
+                return
+            }
+            guard self.ballSearch == nil else {
+                call.reject("Setup is already running.")
+                return
+            }
+            self.ballSearch = (call, [], 0)
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5) }
+                if device.isFocusModeSupported(.autoFocus) { device.focusMode = .autoFocus }
+                device.unlockForConfiguration()
+            } catch {
+                self.ballSearch = nil
+                call.reject("The camera could not focus: \(error.localizedDescription)")
+                return
+            }
+            self.holdFocusWhenReady(device, attemptsLeft: 30)
+        }
+    }
+
+    private func holdFocusWhenReady(_ device: AVCaptureDevice, attemptsLeft: Int) {
+        visionQueue.asyncAfter(deadline: .now() + (attemptsLeft == 30 ? 0.5 : 0.1)) {
+            guard self.ballSearch != nil else { return }
+            if device.isAdjustingFocus && attemptsLeft > 0 {
+                self.holdFocusWhenReady(device, attemptsLeft: attemptsLeft - 1)
+                return
+            }
+            self.lensPosition = device.lensPosition
+            self.applyFocus()
+            self.ballSearch?.framesLeft = 120
+        }
+    }
+
+    private func applyFocus() {
+        guard let device = activeDevice, (try? device.lockForConfiguration()) != nil else { return }
+        if let lens = lensPosition, device.isLockingFocusWithCustomLensPositionSupported {
+            device.setFocusModeLocked(lensPosition: min(1, max(0, lens)), completionHandler: nil)
+        } else if device.isFocusModeSupported(.continuousAutoFocus) {
+            device.focusMode = .continuousAutoFocus
+        }
+        device.unlockForConfiguration()
+    }
+
+    private func searchForBall(_ pixelBuffer: CVPixelBuffer) {
+        guard var search = ballSearch, search.framesLeft > 0 else { return }
+        search.framesLeft -= 1
+        // Every few frames, so that the sightings span enough time to show the ball is lying still.
+        if search.framesLeft % 6 == 0 {
+            CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+            if let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0),
+               let ball = BallTracker.findRestingBall(
+                luma: base.assumingMemoryBound(to: UInt8.self),
+                width: CVPixelBufferGetWidthOfPlane(pixelBuffer, 0),
+                height: CVPixelBufferGetHeightOfPlane(pixelBuffer, 0),
+                bytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)) {
+                if let last = search.sightings.last, hypot(ball.xPx - last.xPx, ball.yPx - last.yPx) > 3 { search.sightings = [] }
+                search.sightings.append(ball)
+            }
+        }
+        ballSearch = search
+
+        if search.sightings.count >= 5 {
+            let n = Double(search.sightings.count)
+            guard let gravity = motion.deviceMotion?.gravity else {
+                failBallSearch("The phone's tilt could not be read. Try again.")
+                return
+            }
+            let down = min(1, max(-1, -gravity.z))
+            ballSearch = nil
+            tracker.reset()
+            search.call.resolve([
+                "xPx": search.sightings.reduce(0) { $0 + $1.xPx } / n,
+                "yPx": search.sightings.reduce(0) { $0 + $1.yPx } / n,
+                "radiusPx": search.sightings.reduce(0) { $0 + $1.minorRadiusPx } / n,
+                "dotsSeen": search.sightings.map { $0.dots.count }.max() ?? 0,
+                "frameWidth": CVPixelBufferGetWidthOfPlane(pixelBuffer, 0),
+                "frameHeight": CVPixelBufferGetHeightOfPlane(pixelBuffer, 0),
+                "lensPosition": Double(lensPosition ?? 0.5),
+                // Gravity along the lens tells how far the camera looks down.
+                "pitchRad": asin(down),
+            ])
+        } else if search.framesLeft == 0 {
+            failBallSearch("No ball found in the circle. Rest it still on the table, clear of the white lines, and add light if it looks dark.")
+        }
+    }
+
+    private func failBallSearch(_ message: String) {
+        guard let search = ballSearch else { return }
+        ballSearch = nil
+        lensPosition = nil
+        applyFocus()
+        search.call.reject(message)
     }
 
     // MARK: - Session
@@ -184,12 +296,15 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
     private func shutDown() {
         wantsCapture = false
         isTracking = false
+        failBallSearch("The camera was stopped.")
+        motion.stopDeviceMotionUpdates()
         if captureSession.isRunning { captureSession.stopRunning() }
         tracker.reset()
     }
 
     private func readSettings(_ call: CAPPluginCall) {
         shutterDenominator = max(120, call.getInt("shutterDenominator") ?? shutterDenominator)
+        if ballSearch == nil { lensPosition = call.getDouble("lensPosition").map { Float($0) } }
         if let mode = call.getString("ballMarkingsMode") { tracker.tracksDots = mode == "spinsight-dotted" }
         guard let cal = call.getObject("calibration"),
               let pixelsPerMeter = cal["pixelsPerMeter"] as? Double,
@@ -329,6 +444,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
         let timeMs = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer)) * 1000
 
         if isTracking { track(pixelBuffer, timeMs: timeMs) }
+        searchForBall(pixelBuffer)
         reportStats(timeMs: timeMs)
 
         // Frequent pictures while placing markers, occasional ones while capturing.

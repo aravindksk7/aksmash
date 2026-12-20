@@ -12,6 +12,15 @@ Offline-first Spinsight-style table tennis telemetry app built for a **local clu
 - **Native iOS Plugin** (`native-plugins/aksmash-native/`): Swift `AVFoundation` 240 fps manual-shutter capture, `BallTracker.swift` (finds the ball and its dots; speed and spin are solved in `src/core/`), and dual-role `CoreBluetooth` (`CBPeripheralManager` + `CBCentralManager`).
 - **Windows Dev & Verification:** Full `BroadcastChannel` binary BLE simulator allowing 2-tab live testing in Chromium.
 
+## Net Camera (speed and spin)
+1. Stand the iPhone in landscape beside the table near the net, 50-100 cm from where the ball passes, level side to side and tilted down at the table.
+2. Choose **Net Camera** and tap **Show Camera**.
+3. Rest a dotted ball inside the circle, about 10 cm from the net and off the white lines, then tap **Set Up With Ball**. The app focuses on the ball, locks the focus and takes its scale from the ball's 40 mm width.
+4. Check that it reports dots. If it sees few, move closer or add light. Dots the camera cannot see cannot give spin.
+5. Take the ball away and tap **Start Capture**. Set up again whenever the phone moves.
+
+Use 1/4000 s in bright, even light; slower shutters smear the dots of fast spins. **Whole Table** mode keeps the three table markers and mostly gives speed. Net clearance shows `--` in Net Camera mode.
+
 ## Getting Real Shots
 1. Tap **Start Capture** on the iPhone, or **Remote Start** on the iPad. Preview alone does not track.
 2. Each ball that passes shows **Ball tracked** and goes to the iPad by itself. **Send Made-Up Shot** only tests the link.
@@ -23,6 +32,7 @@ Figures below come from synthetic frames at full-table 1080p framing. Nothing ha
 - **Topspin and backspin:** within 5% up to about 110 rps at 240 fps.
 - **Faster than half a turn per frame** (120 rps at 240 fps, 60 rps at 120 fps): frames alone cannot tell a spin from a slower opposite one. The app decides by how the flight curves; when it cannot, the reading is marked *uncertain*.
 - **Pure sidespin** above roughly 65 rps is often *uncertain*, because too few dots stay in view between frames.
+- **Net Camera:** in five synthetic shots at 1/4000 s, speed and spin were within 5%, up to 100 rps. A 90 km/h shot with almost no spin was read correctly but marked *uncertain*.
 - **Plain balls or 60 fps:** speed only; spin shows `--`.
 
 ## Local Commands (Windows)

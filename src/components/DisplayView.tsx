@@ -294,7 +294,7 @@ export function DisplayView({
           />
           {latestShot && (
             <div className="mt-2 flex w-full justify-between border-t border-slate-800 pt-2 text-[11px] text-slate-400 tabular-nums">
-              <span>Net: <strong className="text-slate-200">{latestShot.netClearanceCm.toFixed(1)} cm</strong></span>
+              <span>Net: <strong className="text-slate-200">{latestShot.netClearanceCm === 0 ? '--' : `${latestShot.netClearanceCm.toFixed(1)} cm`}</strong></span>
               <span>Arc: <strong className="text-slate-200">{latestShot.launchAngleDeg.toFixed(1)}°</strong></span>
               <span>{Math.round(latestShot.confidence * 100)}%</span>
             </div>
@@ -488,7 +488,7 @@ export function DisplayView({
                       )}
                     </td>
                     <td className="py-2 pr-3 font-bold text-amber-300">{shot.powerScore.toFixed(1)}</td>
-                    <td className="py-2 pr-3 text-slate-300">{shot.netClearanceCm.toFixed(1)} cm</td>
+                    <td className="py-2 pr-3 text-slate-300">{shot.netClearanceCm === 0 ? '--' : `${shot.netClearanceCm.toFixed(1)} cm`}</td>
                     <td className="py-2 text-xs text-slate-400">{shot.source}</td>
                   </tr>
                 ))

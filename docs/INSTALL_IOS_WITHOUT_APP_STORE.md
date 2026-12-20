@@ -40,6 +40,8 @@ AKSmash is compiled on **cloud Apple Silicon** (GitHub Actions `macos-15` or Cod
 ---
 
 ## Step 3: Table-Side Club Setup (Zero Wi-Fi Needed)
+For speed **and spin**, use **Net Camera** instead of steps 1-4: see [Net Camera](../README.md#net-camera-speed-and-spin). The steps below set up **Whole Table** mode.
+
 1. **iPhone 15+ (Camera Sensor):** Mount on a tripod or net-post holder side-on ~1.8–2.2 m from the net, looking squarely across the 2.74 m table.
 2. Open **AKSmash → iPhone Camera Sensor**.
 3. Keep the phone in landscape, tap **Show Camera to Calibrate**, then tap **Place Left Edge**, **Place Net Top**, **Place Right Edge** to calibrate ITTF `2.74 m` scale.

@@ -9,6 +9,7 @@ await server.listen();
 const url = server.resolvedUrls.local[0];
 
 const strokes = JSON.parse(readFileSync('tests/fixtures/swift-strokes.json', 'utf8'));
+const net = JSON.parse(readFileSync('tests/fixtures/swift-net-strokes.json', 'utf8'));
 const browser = await chromium.launch({
   headless: false,
   args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'],
@@ -34,7 +35,7 @@ async function openDevice(role, left, top, width, height) {
   // Pages of one context share Bluetooth's BroadcastChannel; newWindow keeps them side by side.
   const page = await newWindow();
   await page.addInitScript({ path: 'tests/emulator/ios-plugins.js' });
-  await page.addInitScript((options) => window.installIosEmulator(options), { role, strokes });
+  await page.addInitScript((options) => window.installIosEmulator(options), { role, strokes, net });
   await page.goto(url);
   const cdp = await context.newCDPSession(page);
   const { windowId } = await cdp.send('Browser.getWindowForTarget');

@@ -25,6 +25,8 @@ public struct BallSample {
     public let xPx: Double
     public let yPx: Double
     public let radiusPx: Double
+    /// Across its shorter side, which motion blur does not lengthen.
+    public let minorRadiusPx: Double
     public let dots: [(x: Double, y: Double)]
 
     public var dictionary: [String: Any] {
@@ -33,6 +35,7 @@ public struct BallSample {
             "xPx": xPx,
             "yPx": yPx,
             "radiusPx": radiusPx,
+            "minorRadiusPx": minorRadiusPx,
             "dots": dots.map { ["x": $0.x, "y": $0.y] },
         ]
     }
@@ -54,6 +57,9 @@ public final class BallTracker {
     private let minRadius = 4.0
     private let maxTracks = 8
     private let minSamples = 6
+    /// A ball this big is close by: it crosses the picture in fewer frames, but is unmistakable in each.
+    private let closeUpRadius = 20.0
+    private let closeUpSamples = 4
     private let maxSamples = 48
     private let maxMissed = 5
     private let maxSpeedMs = 45.0
@@ -149,7 +155,7 @@ public final class BallTracker {
     }
 
     private struct Candidate {
-        let x: Double, y: Double, radius: Double, meanLuma: Double, cost: Double
+        let x: Double, y: Double, radius: Double, minorRadius: Double, meanLuma: Double, cost: Double
     }
 
     private func findBalls(_ image: Luma, radius: Double) -> [Candidate] {
@@ -264,6 +270,7 @@ public final class BallTracker {
             x: x,
             y: y,
             radius: r,
+            minorRadius: Double(min(best.width, best.height)) / 2,
             meanLuma: Double(best.sum) / Double(best.count),
             cost: abs(log(r / radius)) + aspect - 1
         )
@@ -277,6 +284,8 @@ public final class BallTracker {
         let y1 = min(image.height - 1, Int((ball.y + ball.radius).rounded(.up)))
         let w = x1 - x0 + 1, h = y1 - y0 + 1
         guard w > 4, h > 4 else { return [] }
+
+        if ball.radius >= closeUpRadius { return findDotsCloseUp(image, ball, x0: x0, y0: y0, w: w, h: h) }
 
         let dark = Int(ball.meanLuma * 0.55)
         let searchRadius = ball.radius * 0.97, centerRadius = ball.radius * 0.92
@@ -299,6 +308,98 @@ public final class BallTracker {
             if hypot(x - ball.x, y - ball.y) <= centerRadius { dots.append((x, y)) }
         }
         return dots
+    }
+
+    /// Compares each pixel with the ball around it, so shade on the underside is not mistaken for a dot and
+    /// dots that fast spin has smeared to grey still show.
+    private func findDotsCloseUp(_ image: Luma, _ ball: Candidate, x0: Int, y0: Int, w: Int, h: Int) -> [(x: Double, y: Double)] {
+        // In flight the leading and trailing edges blend into the backdrop and would pass for dots. Trimming
+        // more than this loses real dots, which costs fast spins more than the odd false one does.
+        let stretch = 2 * (ball.radius - ball.minorRadius)
+        let rimY = ball.minorRadius * 0.93, rimX = max(rimY * 0.5, rimY - 0.4 * stretch)
+        // Running totals of luma and of pixels on the ball, for quick averages over any rectangle.
+        var total = [Int](repeating: 0, count: (w + 1) * (h + 1))
+        var area = total
+        var onBall = [Bool](repeating: false, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let dx = (Double(x0 + x) - ball.x) / rimX, dy = (Double(y0 + y) - ball.y) / rimY
+                let inside = dx * dx + dy * dy <= 1
+                onBall[y * w + x] = inside
+                let i = (y + 1) * (w + 1) + x + 1
+                total[i] = (inside ? image.at(x0 + x, y0 + y) : 0) + total[i - 1] + total[i - w - 1] - total[i - w - 2]
+                area[i] = (inside ? 1 : 0) + area[i - 1] + area[i - w - 1] - area[i - w - 2]
+            }
+        }
+        let reach = Int(ball.radius * 0.4)
+        var window = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w where onBall[y * w + x] {
+                let l = max(0, x - reach), r = min(w, x + reach + 1), t = max(0, y - reach), b = min(h, y + reach + 1)
+                let sum = total[b * (w + 1) + r] - total[b * (w + 1) + l] - total[t * (w + 1) + r] + total[t * (w + 1) + l]
+                let n = area[b * (w + 1) + r] - area[b * (w + 1) + l] - area[t * (w + 1) + r] + area[t * (w + 1) + l]
+                if image.at(x0 + x, y0 + y) * n * 100 < sum * 82 { window[y * w + x] = 1 }
+            }
+        }
+        let ballArea = Double.pi * ball.radius * ball.radius
+        var dots: [(x: Double, y: Double)] = []
+        BallTracker.components(&window, w, h) { pixels in
+            let n = Double(pixels.count)
+            guard n >= max(4, ballArea * 0.0015), n <= ballArea * 0.05 else { return }
+            // Weighted by darkness, which finds the middle of a smeared dot.
+            var sx = 0.0, sy = 0.0, weight = 0.0
+            for p in pixels {
+                let k = max(1, ball.meanLuma - Double(image.at(x0 + p % w, y0 + p / w)))
+                sx += k * Double(p % w)
+                sy += k * Double(p / w)
+                weight += k
+            }
+            dots.append((Double(x0) + sx / weight, Double(y0) + sy / weight))
+        }
+        return dots
+    }
+
+    /// Finds a ball lying still near the middle of the picture, without needing a backdrop to compare with.
+    public static func findRestingBall(luma: UnsafePointer<UInt8>, width: Int, height: Int, bytesPerRow: Int) -> BallSample? {
+        let image = Luma(base: luma, width: width, height: height, bytesPerRow: bytesPerRow, chroma: nil, chromaBytesPerRow: 0)
+        let side = height / 2
+        let x0 = (width - side) / 2, y0 = (height - side) / 2
+
+        // Otsu's method: the brightness that best separates the region into light and dark.
+        var histogram = [Int](repeating: 0, count: 256)
+        for y in y0..<(y0 + side) { for x in x0..<(x0 + side) { histogram[image.at(x, y)] += 1 } }
+        let all = Double(side * side)
+        let mean = histogram.enumerated().reduce(0.0) { $0 + Double($1.offset * $1.element) } / all
+        var below = 0.0, sumBelow = 0.0, threshold = 0, spread = 0.0
+        for v in 0..<255 {
+            below += Double(histogram[v])
+            sumBelow += Double(v * histogram[v])
+            guard below > 0, below < all else { continue }
+            let gap = mean * below - sumBelow
+            let between = gap * gap / (below * (all - below))
+            if between > spread { spread = between; threshold = v }
+        }
+
+        var window = [UInt8](repeating: 0, count: side * side)
+        for y in 0..<side { for x in 0..<side where image.at(x0 + x, y0 + y) > threshold { window[y * side + x] = 1 } }
+        var best: Candidate?
+        components(&window, side, side) { pixels in
+            guard pixels.count >= 300 else { return }
+            var box = Box()
+            for p in pixels { box.add(x0 + p % side, y0 + p / side, image.at(x0 + p % side, y0 + p / side)) }
+            let aspect = Double(max(box.width, box.height)) / Double(min(box.width, box.height))
+            let fill = Double(box.count) / (Double.pi / 4 * Double(box.width * box.height))
+            let cut = box.minX == x0 || box.minY == y0 || box.maxX == x0 + side - 1 || box.maxY == y0 + side - 1
+            guard !cut, aspect <= 1.15, fill >= 0.7, fill <= 1.08 else { return }
+            let found = Candidate(
+                x: Double(box.minX + box.maxX) / 2, y: Double(box.minY + box.maxY) / 2,
+                radius: Double(box.width + box.height) / 4, minorRadius: Double(min(box.width, box.height)) / 2,
+                meanLuma: Double(box.sum) / Double(box.count), cost: aspect - 1 + abs(1 - fill))
+            if found.cost < best?.cost ?? .infinity { best = found }
+        }
+        guard let ball = best else { return nil }
+        return BallSample(timestampMs: 0, xPx: ball.x, yPx: ball.y, radiusPx: ball.radius, minorRadiusPx: ball.minorRadius,
+                          dots: BallTracker().findDots(image, ball))
     }
 
     /// Visits each 4-connected group of set pixels, clearing the window as it goes.
@@ -368,7 +469,7 @@ public final class BallTracker {
     }
 
     private func sample(_ ball: Candidate, _ image: Luma, _ timestampMs: Double) -> BallSample {
-        return BallSample(timestampMs: timestampMs, xPx: ball.x, yPx: ball.y, radiusPx: ball.radius,
+        return BallSample(timestampMs: timestampMs, xPx: ball.x, yPx: ball.y, radiusPx: ball.radius, minorRadiusPx: ball.minorRadius,
                           dots: tracksDots ? findDots(image, ball) : [])
     }
 
@@ -400,6 +501,6 @@ public final class BallTracker {
     }
 
     private func flight(_ track: Track) -> [BallSample]? {
-        return !track.reported && track.samples.count >= minSamples && track.isMoving ? track.samples : nil
+        return !track.reported && track.samples.count >= (track.samples[0].radiusPx >= closeUpRadius ? closeUpSamples : minSamples) && track.isMoving ? track.samples : nil
     }
 }

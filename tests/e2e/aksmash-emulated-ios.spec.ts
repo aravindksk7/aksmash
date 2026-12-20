@@ -9,6 +9,7 @@ type Emulator = {
   shared: string[];
 };
 
+const net: { strokes: Recorded[] } = JSON.parse(readFileSync('tests/fixtures/swift-net-strokes.json', 'utf8'));
 const strokes: Recorded[] = JSON.parse(readFileSync('tests/fixtures/swift-strokes.json', 'utf8'));
 const emulator = <T>(page: Page, run: (e: Emulator) => T) =>
   page.evaluate(`(${run.toString()})(window.iosEmulator)`) as Promise<T>;
@@ -22,7 +23,7 @@ test('runs the native code path from calibration to export on an emulated iPhone
     await page.addInitScript({ path: 'tests/emulator/ios-plugins.js' });
     await page.addInitScript(
       (options) => (window as unknown as { installIosEmulator: (o: unknown) => void }).installIosEmulator(options),
-      { role, strokes }
+      { role, strokes, net }
     );
     await page.goto('/');
     await page.getByTestId(`role-${role}-card`).click();
@@ -98,7 +99,7 @@ test('fits the calibration picture and its controls on an iPhone held sideways',
   await page.addInitScript({ path: 'tests/emulator/ios-plugins.js' });
   await page.addInitScript(
     (options) => (window as unknown as { installIosEmulator: (o: unknown) => void }).installIosEmulator(options),
-    { role: 'camera', strokes }
+    { role: 'camera', strokes, net }
   );
   await page.goto('/');
   await page.getByTestId('role-camera-card').click();
@@ -121,4 +122,45 @@ test('fits the calibration picture and its controls on an iPhone held sideways',
   expect(picture.width / picture.height).toBeCloseTo(16 / 9, 1);
   expect(picture.width).toBeGreaterThan(450);
   await page.screenshot({ path: info.outputPath('landscape.png') });
+});
+
+test('net camera: set up with a ball, then every pass is measured by itself', async ({ page }, info) => {
+  await page.setViewportSize({ width: 852, height: 393 });
+  await page.addInitScript({ path: 'tests/emulator/ios-plugins.js' });
+  await page.addInitScript(
+    (options) => (window as unknown as { installIosEmulator: (o: unknown) => void }).installIosEmulator(options),
+    { role: 'camera', strokes, net }
+  );
+  await page.goto('/');
+  await page.getByTestId('role-camera-card').click();
+  await page.getByTestId('placement-net').click();
+  await page.addStyleTag({ content: '#ios-emulator-bar { display: none !important }' });
+
+  await page.getByTestId('start-capture-btn').click();
+  await expect(page.getByRole('alert')).toContainText('Set Up With Ball');
+
+  await page.getByTestId('open-preview-btn').click();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: info.outputPath('net-1-place-ball.png') });
+  await page.getByTestId('ball-setup-btn').click();
+  await expect(page.getByTestId('calibration-status-badge')).toContainText('Focus locked · 5 dots seen');
+  await expect(page.getByTestId('ball-setup-btn')).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('net-2-ready.png') });
+
+  await page.getByTestId('quick-capture-btn').click();
+  for (const [i, s] of net.strokes.entries()) {
+    expect(await playStroke(page, strokes.length + i)).toBe(true);
+    await expect
+      .poll(async () => {
+        const [speed] = (await page.getByTestId('live-result').innerText({ timeout: 2000 })).split(' ');
+        return Math.abs(parseFloat(speed) / s.speedKmh - 1);
+      })
+      .toBeLessThan(0.05);
+  }
+  await page.screenshot({ path: info.outputPath('net-3-tracked.png') });
+
+  // The setup is kept for next time.
+  await page.reload();
+  await page.getByTestId('role-camera-card').click();
+  await expect(page.getByTestId('calibration-status-badge')).toContainText('Focus locked');
 });

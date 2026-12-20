@@ -4,7 +4,14 @@ import { HomeView } from './components/HomeView';
 import { DisplayView } from './components/DisplayView';
 import { CameraView, type CameraMode } from './components/CameraView';
 import { LabView } from './components/LabView';
-import { calibrationOf, DEFAULT_CAMERA_CONFIG, isCameraConfig, type CameraConfig } from './core/cameraConfig';
+import {
+  ballSetupFrom,
+  calibrationOf,
+  completeCameraConfig,
+  DEFAULT_CAMERA_CONFIG,
+  isCameraConfig,
+  type CameraConfig,
+} from './core/cameraConfig';
 import { evaluateDrillTarget, formatVoiceCallout } from './core/sessionStore';
 import { loadJson, saveJson } from './core/storage';
 import { analyzeNativeStroke } from './core/strokeAnalyzer';
@@ -49,7 +56,7 @@ export default function App() {
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [cameraConfig, setCameraConfig] = useState<CameraConfig>(() =>
-    loadJson(CAMERA_KEY, isCameraConfig, DEFAULT_CAMERA_CONFIG)
+    completeCameraConfig(loadJson(CAMERA_KEY, isCameraConfig, DEFAULT_CAMERA_CONFIG))
   );
   const [cameraMode, setCameraMode] = useState<CameraMode>('off');
   const [actualFps, setActualFps] = useState(0);
@@ -58,6 +65,7 @@ export default function App() {
   const [remoteCameraStatus, setRemoteCameraStatus] = useState<SensorStatus | null>(null);
   const [sentCount, setSentCount] = useState(0);
   const [undeliveredCount, setUndeliveredCount] = useState(0);
+  const [settingUp, setSettingUp] = useState(false);
   const [captureStats, setCaptureStats] = useState<CaptureStats | null>(null);
   /** Why the last thing tracked did not become a shot. */
   const [missReason, setMissReason] = useState<string | null>(null);
@@ -72,6 +80,7 @@ export default function App() {
   });
 
   const calibration = useMemo(() => calibrationOf(cameraConfig), [cameraConfig]);
+  const heldLens = cameraConfig.placement === 'net' ? (cameraConfig.ballSetup?.lensPosition ?? null) : null;
   const status: SensorStatus = {
     capturing: cameraMode === 'capturing',
     actualFps,
@@ -82,7 +91,7 @@ export default function App() {
 
   const transportRef = useRef<BleTransport | null>(null);
   // What the device event handlers, subscribed only once, need to see up to date.
-  const current = { voiceEnabled, speedUnit, drillTarget, cameraConfig, calibration, cameraMode, status };
+  const current = { voiceEnabled, speedUnit, drillTarget, cameraConfig, calibration, heldLens, cameraMode, status };
   const latest = useRef(current);
   latest.current = current;
 
@@ -135,12 +144,19 @@ export default function App() {
     const { cameraConfig: config, calibration: cal } = latest.current;
     setNotice(null);
     try {
-      if (mode === 'capturing' && !cal.isValid) throw new Error('Calibrate the table before capturing.');
+      if (mode === 'capturing' && !cal.isValid) {
+        throw new Error(
+          config.placement === 'net'
+            ? 'Rest a ball in the circle and tap Set Up With Ball first.'
+            : 'Calibrate the table before capturing.'
+        );
+      }
       const { actualFps: fps } = await AKSmashCameraService.startCapture({
         fps: config.fps,
         shutterDenominator: config.shutterDenominator,
         ballMarkingsMode: config.ballMarkingsMode,
         calibration: cal,
+        lensPosition: latest.current.heldLens,
         tracking: mode === 'capturing',
       });
       setActualFps(fps);
@@ -259,8 +275,8 @@ export default function App() {
   const { shutterDenominator, ballMarkingsMode } = cameraConfig;
   useEffect(() => {
     if (cameraMode === 'off') return;
-    void attempt(AKSmashCameraService.updateSettings({ shutterDenominator, ballMarkingsMode, calibration }));
-  }, [attempt, cameraMode, shutterDenominator, ballMarkingsMode, calibration]);
+    void attempt(AKSmashCameraService.updateSettings({ shutterDenominator, ballMarkingsMode, calibration, lensPosition: heldLens }));
+  }, [attempt, cameraMode, shutterDenominator, ballMarkingsMode, calibration, heldLens]);
 
   // Tell the iPad whenever something it shows about the camera changes.
   const hasProblem = trackingState === 'error';
@@ -269,6 +285,16 @@ export default function App() {
     if (bleState !== 'connected' || !isCameraDevice) return;
     void attempt(transportRef.current?.broadcastStatus(latest.current.status));
   }, [attempt, bleState, isCameraDevice, cameraMode, trackingState, actualFps, shutterDenominator, ballMarkingsMode]);
+
+  const handleSetUpWithBall = async () => {
+    setNotice(null);
+    // The old setup no longer holds once the camera refocuses.
+    setCameraConfig((c) => ({ ...c, ballSetup: null }));
+    setSettingUp(true);
+    const ballSetup = await attempt(AKSmashCameraService.setUpWithBall().then(ballSetupFrom));
+    setSettingUp(false);
+    if (ballSetup) setCameraConfig((c) => ({ ...c, ballSetup }));
+  };
 
   const handleStartAdvertising = () => {
     void attempt(transportRef.current?.startAdvertising('AKSmash-Cam'));
@@ -371,6 +397,8 @@ export default function App() {
           sentCount={sentCount}
           undeliveredCount={undeliveredCount}
           lastRemoteCommand={lastRemoteCommand}
+          settingUp={settingUp}
+          onSetUpWithBall={() => void handleSetUpWithBall()}
           onChangeConfig={setCameraConfig}
           onStartAdvertising={handleStartAdvertising}
           onStopAdvertising={handleStopAdvertising}

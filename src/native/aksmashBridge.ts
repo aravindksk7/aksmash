@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import type { BallSetup } from '../core/cameraConfig';
 import {
   AKSMASH_SERVICE_UUID,
   bytesToHex,
@@ -32,7 +33,12 @@ export type CaptureSettings = {
   shutterDenominator: number;
   calibration: CalibrationProfile;
   ballMarkingsMode: BallMarkingsMode;
+  /** Focus position to hold, or null to focus automatically. */
+  lensPosition: number | null;
 };
+
+/** A ball resting in the middle of the picture, in camera pixels. */
+export type RestingBall = BallSetup & { frameWidth: number; frameHeight: number };
 
 /** `tracking: false` only streams preview pictures, for placing the calibration markers. */
 export type CaptureOptions = CaptureSettings & { fps: number; tracking: boolean };
@@ -49,6 +55,7 @@ interface NativeAKSmashCameraPlugin {
   startCapture(options: CaptureOptions): Promise<{ started: boolean; actualFps: number }>;
   stopCapture(): Promise<{ stopped: boolean }>;
   updateSettings(options: CaptureSettings): Promise<void>;
+  setUpWithBall(): Promise<RestingBall>;
   addListener(eventName: 'strokeDetected', listenerFunc: (stroke: NativeStroke) => void): Subscription;
   addListener(eventName: 'captureState', listenerFunc: (state: CaptureState) => void): Subscription;
   addListener(eventName: 'captureStats', listenerFunc: (stats: CaptureStats) => void): Subscription;
@@ -473,6 +480,11 @@ export const AKSmashCameraService = {
   async updateSettings(settings: CaptureSettings): Promise<void> {
     if (!isNativeIos()) return;
     await NativeCamera.updateSettings(settings);
+  },
+  /** Focuses on the ball resting in the circle, holds that focus and measures the ball. */
+  async setUpWithBall(): Promise<RestingBall> {
+    if (!isNativeIos()) throw new Error('Setting up with a ball needs the iPhone app.');
+    return NativeCamera.setUpWithBall();
   },
   onStroke: (cb: (stroke: NativeStroke) => void) =>
     nativeOnly(() => NativeCamera.addListener('strokeDetected', cb)),
