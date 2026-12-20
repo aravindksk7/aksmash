@@ -33,8 +33,9 @@ test('runs the native code path from calibration to export on an emulated iPhone
   const tablet = await open('display', 1180, 820);
   const shot = (page: Page, name: string) => page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
 
-  // Calibrate on the live picture.
+  // Calibrate on the live picture. Hide the emulator's stroke bar so it never covers the canvas.
   await phone.getByTestId('open-preview-btn').click();
+  await phone.addStyleTag({ content: '#ios-emulator-bar { display: none !important }' });
   const canvas = phone.getByTestId('calibration-canvas');
   const box = (await canvas.boundingBox())!;
   for (const [key, x, y] of [['leftEdge', 154, 840], ['netTop', 960, 750], ['rightEdge', 1766, 840]] as const) {
