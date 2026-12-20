@@ -11,22 +11,28 @@ import json, re, sys
 runtimes = json.load(sys.stdin)["devices"]
 found = [([int(n) for n in re.findall(r"\d+", name.split(".")[-1])], d["udid"], d["name"], name)
          for name, devices in runtimes.items() if "iOS" in name
-         for d in devices if d["name"].startswith("iPhone")]
+         for d in devices if re.match(r"iPhone \d+", d["name"])]
 best = max(found)
 print(best[2], best[3], file=sys.stderr)
 print(best[1])')
 
 trap 'xcrun simctl shutdown "$device" || true' EXIT
-xcrun simctl bootstatus "$device" -b
+xcrun simctl bootstatus "$device" -b | tail -3
 xcrun simctl install "$device" "$app"
 pid=$(xcrun simctl launch "$device" "$bundle" | awk '{print $NF}')
 sleep 20
-xcrun simctl io "$device" screenshot simulator-launch/screen.png
+alive=yes
+kill -0 "$pid" 2>/dev/null || alive=no
+xcrun simctl io "$device" screenshot "simulator-launch/open-$alive.png" || true
 
-if kill -0 "$pid" 2>/dev/null; then
+if [ "$alive" = yes ]; then
   echo "PASS: $bundle is still running"
 else
   echo "FAIL: $bundle closed after launch"
-  cp ~/Library/Logs/DiagnosticReports/App*.ips simulator-launch/ 2>/dev/null || true
+  report=$(ls -t ~/Library/Logs/DiagnosticReports/App*.ips 2>/dev/null | head -1 || true)
+  if [ -n "$report" ]; then
+    cp "$report" simulator-launch/
+    grep -m3 -iE "UIScene|termination|asi" "$report" | cut -c1-400 || true
+  fi
   exit 1
 fi

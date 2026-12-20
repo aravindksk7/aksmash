@@ -44,6 +44,12 @@ jobs:
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
       - name: Launch and check the app stays open
         run: bash scripts/check-simulator-launch.sh ios/App/build/Build/Products/Release-iphonesimulator/App.app
+      - name: Confirm the check notices an app that iOS refuses to open
+        run: |
+          cp -R ios/App/build/Build/Products/Release-iphonesimulator/App.app broken.app
+          /usr/libexec/PlistBuddy -c 'Delete :UIApplicationSceneManifest' broken.app/Info.plist
+          if bash scripts/check-simulator-launch.sh broken.app | tee broken.log; then exit 1; fi
+          grep 'closed after launch' broken.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
