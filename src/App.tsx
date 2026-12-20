@@ -328,7 +328,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--color-bg-arena)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[var(--color-text-primary)]">
+    <div className="min-h-screen pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[var(--color-text-primary)]">
       <BrandHeader
         screen={screen}
         onNavigate={setScreen}

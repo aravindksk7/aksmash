@@ -104,13 +104,17 @@ export function HomeView({ onSelectScreen }: HomeViewProps) {
             type="button"
             onClick={() => onSelectScreen(id)}
             data-testid={testid}
-            className="arena-card group flex min-h-[208px] cursor-pointer flex-col justify-between rounded-[16px] p-5 text-left transition active:scale-[0.99] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2"
-            style={{ outlineColor: tint }}
+            className="group flex min-h-[208px] cursor-pointer flex-col justify-between rounded-[16px] border p-5 text-left shadow-sm transition active:scale-[0.99] hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2"
+            style={{
+              outlineColor: tint,
+              borderColor: `${tint}33`,
+              background: `linear-gradient(160deg, ${tint}16 0%, #FFFFFF 58%)`,
+            }}
           >
             <div className="flex flex-col gap-3">
               <div
-                className="flex h-11 w-11 items-center justify-center rounded-[12px]"
-                style={{ backgroundColor: `${tint}1A`, color: tint }}
+                className="flex h-11 w-11 items-center justify-center rounded-[12px] text-white shadow-sm"
+                style={{ backgroundColor: tint }}
               >
                 <Icon className="h-6 w-6" aria-hidden="true" />
               </div>

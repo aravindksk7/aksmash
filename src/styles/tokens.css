@@ -43,6 +43,11 @@
   html,
   body {
     background-color: var(--color-bg-arena);
+    background-image:
+      radial-gradient(1100px 460px at 100% -8%, rgba(255, 45, 85, 0.07), transparent 60%),
+      radial-gradient(900px 460px at 0% 2%, rgba(10, 96, 224, 0.06), transparent 58%);
+    background-attachment: fixed;
+    background-repeat: no-repeat;
     color: var(--color-text-primary);
     font-family: var(--font-body);
     -webkit-font-smoothing: antialiased;

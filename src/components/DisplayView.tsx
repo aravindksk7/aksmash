@@ -240,56 +240,65 @@ export function DisplayView({
       </section>
 
       {/* Giant across-the-table live hero cards */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-4" aria-label="Live shot metrics">
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Live shot metrics">
         {/* SPEED */}
-        <article className="arena-card flex flex-col justify-between rounded-[20px] p-6" data-testid="hero-speed-card">
+        <article
+          className="@container flex flex-col justify-between rounded-[22px] bg-[linear-gradient(145deg,#FF6A3D_0%,#FF2D55_100%)] p-6 text-white shadow-[0_14px_34px_-14px_rgba(255,45,85,0.65)]"
+          data-testid="hero-speed-card"
+        >
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold uppercase tracking-wide text-[var(--color-brand-red)]">Speed</span>
-            <span className="text-[13px] font-medium text-[var(--color-text-secondary)]">{unitLabel}</span>
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-white/90">Speed</span>
+            <span className="text-[13px] font-medium text-white/70">{unitLabel}</span>
           </div>
-          <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none tracking-tight text-[var(--color-text-primary)] sm:text-8xl" data-testid="hero-speed-value">
+          <div className="font-display tabular-nums my-2 overflow-hidden text-ellipsis text-[clamp(2.75rem,22cqi,5.5rem)] font-bold leading-none tracking-tight" data-testid="hero-speed-value">
             {latestShot ? displaySpeed.toFixed(1) : '--'}
           </div>
-          <div className="flex items-center justify-between border-t border-[var(--color-separator)] pt-3 text-[13px] text-[var(--color-text-secondary)] tabular-nums">
-            <span>Avg: <strong className="font-semibold text-[var(--color-text-primary)]">{stats.count ? avgSpeed.toFixed(1) : '--'}</strong></span>
-            <span>Peak: <strong className="font-semibold text-[var(--color-brand-red)]">{stats.count ? maxSpeed.toFixed(1) : '--'}</strong></span>
+          <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white/80 tabular-nums">
+            <span>Avg: <strong className="font-semibold text-white">{stats.count ? avgSpeed.toFixed(1) : '--'}</strong></span>
+            <span>Peak: <strong className="font-semibold text-white">{stats.count ? maxSpeed.toFixed(1) : '--'}</strong></span>
           </div>
         </article>
 
         {/* SPIN */}
-        <article className="arena-card flex flex-col justify-between rounded-[20px] p-6" data-testid="hero-spin-card">
+        <article
+          className="@container flex flex-col justify-between rounded-[22px] bg-[linear-gradient(145deg,#2E9BFF_0%,#0A60E0_100%)] p-6 text-white shadow-[0_14px_34px_-14px_rgba(10,96,224,0.6)]"
+          data-testid="hero-spin-card"
+        >
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold uppercase tracking-wide text-[#007AFF]">Spin Rate</span>
-            <span className="text-[13px] font-medium text-[var(--color-text-secondary)]">
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-white/90">Spin Rate</span>
+            <span className="text-[13px] font-medium text-white/70">
               {spinKnown && latestShot.confidence <= 0.5 ? 'rps · uncertain' : 'rps'}
             </span>
           </div>
-          <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none tracking-tight text-[var(--color-text-primary)] sm:text-8xl" data-testid="hero-spin-value">
+          <div className="font-display tabular-nums my-2 overflow-hidden text-ellipsis text-[clamp(2.75rem,22cqi,5.5rem)] font-bold leading-none tracking-tight" data-testid="hero-spin-value">
             {spinKnown ? latestShot.spinRps.toFixed(1) : '--'}
           </div>
-          <div className="flex items-center justify-between border-t border-[var(--color-separator)] pt-3 text-[13px] text-[var(--color-text-secondary)] tabular-nums">
-            <span>Avg: <strong className="font-semibold text-[var(--color-text-primary)]">{stats.count ? stats.avgSpinRps.toFixed(1) : '--'}</strong></span>
-            <span>Peak: <strong className="font-semibold text-[#007AFF]">{stats.count ? stats.maxSpinRps.toFixed(1) : '--'}</strong></span>
+          <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white/80 tabular-nums">
+            <span>Avg: <strong className="font-semibold text-white">{stats.count ? stats.avgSpinRps.toFixed(1) : '--'}</strong></span>
+            <span>Peak: <strong className="font-semibold text-white">{stats.count ? stats.maxSpinRps.toFixed(1) : '--'}</strong></span>
           </div>
         </article>
 
         {/* POWER */}
-        <article className="arena-card flex flex-col justify-between rounded-[20px] p-6" data-testid="hero-power-card">
+        <article
+          className="@container flex flex-col justify-between rounded-[22px] bg-[linear-gradient(145deg,#FFB23E_0%,#FF7A00_100%)] p-6 text-white shadow-[0_14px_34px_-14px_rgba(255,122,0,0.6)]"
+          data-testid="hero-power-card"
+        >
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold uppercase tracking-wide text-[#FF9500]">Power Index</span>
-            <Zap className="h-4 w-4 text-[#FF9500]" aria-hidden="true" />
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-white/90">Power Index</span>
+            <Zap className="h-4 w-4 text-white/90" aria-hidden="true" />
           </div>
-          <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none tracking-tight text-[var(--color-text-primary)] sm:text-8xl" data-testid="hero-power-value">
+          <div className="font-display tabular-nums my-2 overflow-hidden text-ellipsis text-[clamp(2.75rem,22cqi,5.5rem)] font-bold leading-none tracking-tight" data-testid="hero-power-value">
             {latestShot ? latestShot.powerScore.toFixed(1) : '--'}
           </div>
-          <div className="flex items-center justify-between border-t border-[var(--color-separator)] pt-3 text-[13px] text-[var(--color-text-secondary)] tabular-nums">
-            <span>Spin Eff: <strong className="font-semibold text-[#C76E00]">{latestShot ? latestShot.spinEffect.toFixed(0) : '--'}</strong></span>
-            <span>Energy: <strong className="font-semibold text-[var(--color-text-primary)]">{latestShot ? `${latestShot.energyMj.toFixed(0)} mJ` : '--'}</strong></span>
+          <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white/80 tabular-nums">
+            <span>Spin Eff: <strong className="font-semibold text-white">{latestShot ? latestShot.spinEffect.toFixed(0) : '--'}</strong></span>
+            <span>Energy: <strong className="font-semibold text-white">{latestShot ? `${latestShot.energyMj.toFixed(0)} mJ` : '--'}</strong></span>
           </div>
         </article>
 
         {/* SPIN AXIS DIAL */}
-        <article className="arena-card flex flex-col items-center justify-center rounded-[20px] p-4">
+        <article className="flex flex-col items-center justify-center rounded-[22px] border border-[#5856D6]/15 bg-[linear-gradient(160deg,#F4F3FF_0%,#FFFFFF_60%)] p-4 shadow-[0_8px_24px_-14px_rgba(88,86,214,0.35)]">
           <SpinAxisDial
             spinAxisDeg={latestShot?.spinAxisDeg ?? 0}
             spinRps={latestShot?.spinRps ?? 0}
