@@ -12,3 +12,5 @@ ios/App/build/
 
 # Local tool state
 .serena/
+
+ios-build/
