@@ -42,9 +42,9 @@ AKSmash is compiled on **cloud Apple Silicon** (GitHub Actions `macos-15` or Cod
 ## Step 3: Table-Side Club Setup (Zero Wi-Fi Needed)
 1. **iPhone 15+ (Camera Sensor):** Mount on a tripod or net-post holder side-on ~1.8–2.2 m from the net, looking squarely across the 2.74 m table.
 2. Open **AKSmash → iPhone Camera Sensor**.
-3. Tap **Place Left Edge**, **Place Net Top**, **Place Right Edge** to calibrate ITTF `2.74 m` scale.
+3. Keep the phone in landscape, tap **Show Camera to Calibrate**, then tap **Place Left Edge**, **Place Net Top**, **Place Right Edge** to calibrate ITTF `2.74 m` scale.
 4. Set **240 fps**, **1/2000 s shutter** (use `1/4000 s` under bright LEDs), **Spinsight Dotted** ball mode.
 5. Tap **Start BLE Advertising** then **Start Capture (240 fps)**.
 6. **iPad (Live Club Meter):** Open **AKSmash → iPad Live Club Meter**.
-7. Tap **Scan for iPhone Camera → Connect AKSmash-Cam**.
+7. Tap **Scan for iPhone Camera → Connect AKSmash-Cam**. Accept the Bluetooth pairing request on both devices when you first use **Remote Start**, **Stop** or **Reset**.
 8. Hit strokes with dotted 40 mm balls — Speed, Spin (rps + axis), and Power stream instantly over direct Bluetooth!

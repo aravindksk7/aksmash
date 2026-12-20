@@ -78,7 +78,8 @@ test.describe('AKSmash Core Flows (AKS-8, AKS-9, AKS-10)', () => {
     expect(jsonDownload.suggestedFilename()).toMatch(/\.json$/);
     await expect(page.getByTestId('export-status')).toContainText('JSON');
 
-    // Reset session clears shots
+    // Reset session clears shots once confirmed
+    page.on('dialog', (d) => void d.accept());
     await page.getByTestId('reset-session-btn').click();
     await expect(page.getByTestId('hero-speed-value')).toHaveText('--');
     expect(errors).toEqual([]);
@@ -114,7 +115,7 @@ test.describe('AKSmash Core Flows (AKS-8, AKS-9, AKS-10)', () => {
     await expect(page.getByTestId('stop-capture-btn')).toBeVisible();
 
     await page.getByTestId('broadcast-test-shot-btn').click();
-    await expect(page.getByTestId('camera-sent-count')).toContainText('Packets sent: 1');
+    await expect(page.getByTestId('camera-sent-count')).toContainText('Not delivered: 1');
 
     expect(errors).toEqual([]);
   });

@@ -40,6 +40,18 @@ test.describe('AKSmash Physics Lab & BLE CRC Inspector (AKS-12)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('measures a real 240 fps clip from its frames', async ({ page }) => {
+    // Synthetic flight: 60 km/h, 60 rps topspin; made by scripts/generate-video-fixture.mjs.
+    await page.goto('/');
+    await page.getByTestId('role-lab-card').click();
+    await page.getByTestId('lab-video-input').setInputFiles('tests/fixtures/topspin-240fps.webm');
+    const note = page.getByTestId('lab-video-note');
+    await expect(note).toContainText('km/h', { timeout: 25_000 });
+    const [, speed, spin] = (await note.innerText()).match(/([\d.]+) km\/h · ([\d.]+) rps topspin/)!;
+    expect(Math.abs(Number(speed) - 60)).toBeLessThan(3);
+    expect(Math.abs(Number(spin) - 60)).toBeLessThan(5);
+  });
+
   test('renders cleanly without horizontal overflow on iPhone 15 and iPad viewports', async ({ page }) => {
     const viewports = [
       { width: 393, height: 852 },

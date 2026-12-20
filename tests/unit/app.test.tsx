@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { BleConnectionState, NativeStroke, RemoteCommand, SensorStatus, ShotTelemetry } from '../../src/core/types';
+import { generateSimulatedShot } from '../../src/core/ballSimulator';
+import { idealSamples } from '../support/syntheticBall';
+
+// Stands in for the iPhone plugins, which cannot run here.
+const device = vi.hoisted(() => {
+  const on: Record<string, (...args: never[]) => void> = {};
+  const listen = (name: string) => (cb: (...args: never[]) => void) => {
+    on[name] = cb;
+    return () => {};
+  };
+  return { on, listen, startCapture: vi.fn(), updateSettings: vi.fn(), sent: [] as unknown[], statuses: [] as unknown[], delivered: true };
+});
+
+vi.mock('../../src/native/aksmashBridge', () => ({
+  isNativeIos: () => true,
+  createBleTransport: () => ({
+    isNative: true,
+    startAdvertising: async () => {},
+    stopAdvertising: async () => {},
+    startScanning: async () => {
+      throw new Error('Bluetooth is off');
+    },
+    stopScanning: async () => {},
+    connect: async () => {},
+    disconnect: async () => {},
+    broadcastShot: async (s: unknown) => (device.sent.push(s), device.delivered),
+    broadcastStatus: async (s: unknown) => (device.statuses.push(s), true),
+    sendCommand: async () => true,
+    onStateChange: device.listen('state'),
+    onDeviceFound: device.listen('device'),
+    onShotReceived: device.listen('shot'),
+    onStatusReceived: device.listen('status'),
+    onCommandReceived: device.listen('command'),
+    onError: device.listen('error'),
+    dispose: () => {},
+  }),
+  AKSmashCameraService: {
+    startCapture: device.startCapture,
+    stopCapture: async () => {},
+    updateSettings: device.updateSettings,
+    onStroke: device.listen('stroke'),
+    onCaptureState: device.listen('captureState'),
+    onPreviewFrame: device.listen('preview'),
+    onSensorStatus: device.listen('sensorStatus'),
+  },
+}));
+
+import App from '../../src/App';
+
+const emit = {
+  command: (c: RemoteCommand) => act(async () => device.on.command(c as never)),
+  stroke: (s: NativeStroke) => act(async () => device.on.stroke(s as never)),
+  shot: (s: ShotTelemetry) => act(async () => device.on.shot(s as never)),
+  state: (s: BleConnectionState) => act(async () => device.on.state(s as never)),
+  status: (s: SensorStatus) => act(async () => device.on.status(s as never)),
+};
+const stroke: NativeStroke = {
+  samples: idealSamples({ rps: 60, axis: [0, 0, -1], fps: 240, speedMs: 20 }),
+  frameWidth: 1920,
+  frameHeight: 1080,
+  fps: 240,
+};
+const open = (nav: string) => fireEvent.click(screen.getByTestId(`nav-${nav}`));
+
+describe('App on a device', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    HTMLCanvasElement.prototype.getContext = (() => null) as never;
+    window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never;
+    device.startCapture.mockReset().mockResolvedValue({ started: true, actualFps: 240 });
+    device.updateSettings.mockReset().mockResolvedValue(undefined);
+    device.sent.length = 0;
+    device.statuses.length = 0;
+    device.delivered = true;
+  });
+  afterEach(cleanup);
+
+  it('starts the camera with the chosen settings on a remote START_CAPTURE', async () => {
+    render(<App />);
+    open('camera');
+    fireEvent.change(screen.getByTestId('camera-shutter-select'), { target: { value: '4000' } });
+    open('home');
+    await emit.command('START_CAPTURE');
+    expect(device.startCapture).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fps: 240,
+        shutterDenominator: 4000,
+        tracking: true,
+        calibration: expect.objectContaining({ frameWidth: 640, isValid: true }),
+      })
+    );
+    open('camera');
+    expect(screen.getByTestId('stop-capture-btn')).toBeTruthy();
+  });
+
+  it('does not claim to capture when the camera fails to start, and says why', async () => {
+    device.startCapture.mockRejectedValue(new Error('Camera permission denied'));
+    render(<App />);
+    open('camera');
+    await act(async () => fireEvent.click(screen.getByTestId('start-capture-btn')));
+    expect(screen.getByTestId('start-capture-btn')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Camera permission denied');
+  });
+
+  it('turns a native stroke into a shot and sends it', async () => {
+    render(<App />);
+    await emit.command('START_CAPTURE');
+    await emit.stroke(stroke);
+    expect(device.sent).toHaveLength(1);
+    expect((device.sent[0] as ShotTelemetry).spinRps).toBeCloseTo(60, 0);
+    open('camera');
+    expect(screen.getByTestId('camera-sent-count').textContent).toContain('Packets sent: 1');
+  });
+
+  it('counts undelivered shots separately', async () => {
+    device.delivered = false;
+    render(<App />);
+    await emit.command('START_CAPTURE');
+    await emit.stroke(stroke);
+    open('camera');
+    expect(screen.getByTestId('camera-sent-count').textContent).toMatch(/sent: 0.*Not delivered: 1/);
+  });
+
+  it('pushes marker and shutter changes to a running camera', async () => {
+    render(<App />);
+    open('camera');
+    await act(async () => fireEvent.click(screen.getByTestId('start-capture-btn')));
+    device.updateSettings.mockClear();
+    const canvas = screen.getByTestId('calibration-canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 360 }) as DOMRect;
+    fireEvent.click(screen.getByTestId('cal-btn-netTop'));
+    await act(async () => fireEvent.click(canvas, { clientX: 300, clientY: 240 }));
+    expect(device.updateSettings.mock.lastCall![0].calibration).toMatchObject({ netXpx: 300, netTopYpx: 240 });
+    await act(async () => fireEvent.change(screen.getByTestId('camera-shutter-select'), { target: { value: '1000' } }));
+    expect(device.updateSettings.mock.lastCall![0].shutterDenominator).toBe(1000);
+  });
+
+  it('answers PING with its status and shows the camera status on the display', async () => {
+    render(<App />);
+    await emit.command('START_CAPTURE');
+    device.statuses.length = 0;
+    await emit.command('PING');
+    expect(device.statuses).toEqual([expect.objectContaining({ capturing: true, actualFps: 240 })]);
+
+    open('display');
+    await emit.state('connected');
+    await emit.status({ capturing: false, actualFps: 240, shutterDenominator: 2000, trackingState: 'error', ballMarkingsMode: 'spinsight-dotted' });
+    expect(screen.getByTestId('camera-status').textContent).toMatch(/error/i);
+  });
+
+  it('reports bluetooth failures', async () => {
+    render(<App />);
+    open('display');
+    await act(async () => fireEvent.click(screen.getByTestId('ble-scan-btn')));
+    expect(screen.getByRole('alert').textContent).toContain('Bluetooth is off');
+  });
+
+  it('keeps every shot of a long session across a restart', async () => {
+    const first = render(<App />);
+    for (let i = 0; i < 130; i++) await emit.shot({ ...generateSimulatedShot(), id: `s${i}` });
+    first.unmount();
+    render(<App />);
+    open('display');
+    expect(screen.getByText(/Session Shot Log \(130\)/)).toBeTruthy();
+  });
+
+  it('asks before discarding a session', async () => {
+    render(<App />);
+    open('display');
+    await emit.shot(generateSimulatedShot());
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByTestId('reset-session-btn'));
+    expect(screen.getByText(/Session Shot Log \(1\)/)).toBeTruthy();
+    confirm.mockReturnValue(true);
+    await act(async () => fireEvent.click(screen.getByTestId('reset-session-btn')));
+    expect(screen.getByText(/Session Shot Log \(0\)/)).toBeTruthy();
+  });
+
+  it('shows unmeasured spin as unknown instead of zero', async () => {
+    render(<App />);
+    open('display');
+    await emit.shot({ ...generateSimulatedShot(), spinRps: 0, spinType: 'no-spin', confidence: 0 });
+    expect(screen.getByTestId('hero-spin-value').textContent).toBe('--');
+  });
+});

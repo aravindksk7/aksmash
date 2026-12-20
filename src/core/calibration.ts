@@ -28,6 +28,8 @@ export function computeCalibration(points: CalibrationPoints): CalibrationProfil
       netTopYpx: points.netTop.y,
       tiltAngleRad: 0,
       ballRadiusPx: 0,
+      frameWidth: points.frameWidth,
+      frameHeight: points.frameHeight,
       isValid: false,
       warnings,
     };
@@ -59,8 +61,31 @@ export function computeCalibration(points: CalibrationPoints): CalibrationProfil
     netTopYpx: points.netTop.y,
     tiltAngleRad,
     ballRadiusPx,
+    frameWidth: points.frameWidth,
+    frameHeight: points.frameHeight,
     isValid,
     warnings,
+  };
+}
+
+/** Re-expresses a calibration in the pixels of another image of the same scene and shape. */
+export function scaleCalibration(
+  cal: CalibrationProfile,
+  frameWidth: number,
+  frameHeight: number
+): CalibrationProfile {
+  const scale = frameWidth / cal.frameWidth;
+  const sameShape = Math.abs(frameHeight / cal.frameHeight / scale - 1) < 0.02;
+  return {
+    ...cal,
+    pixelsPerMeter: cal.pixelsPerMeter * scale,
+    tableYpx: cal.tableYpx * scale,
+    netXpx: cal.netXpx * scale,
+    netTopYpx: cal.netTopYpx * scale,
+    ballRadiusPx: cal.ballRadiusPx * scale,
+    frameWidth,
+    frameHeight,
+    isValid: cal.isValid && sameShape,
   };
 }
 

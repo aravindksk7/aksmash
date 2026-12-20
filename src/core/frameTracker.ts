@@ -9,9 +9,107 @@ export type FrameDetectionResult = {
   dots: Point2D[];
 };
 
+export type DetectionOptions = {
+  /** Ball radius implied by the calibration; blobs far from this size are ignored. */
+  expectedRadiusPx?: number;
+  /** Per-pixel luma of the empty scene. Pixels no brighter than it are treated as backdrop. */
+  background?: Uint8Array;
+};
+
+const NOT_FOUND: FrameDetectionResult = { found: false, xPx: 0, yPx: 0, radiusPx: 0, dots: [] };
 const BALL_LUMA_THRESHOLD = 175;
+const FOREGROUND_CONTRAST = 40;
 const DOT_LUMA_THRESHOLD = 95;
+/** Search almost to the rim: clipping a dot part-way shifts its centroid and skews the spin. */
+const DOT_SEARCH_RADIUS = 0.97;
+/** Centroids beyond this are slivers of the dark backdrop, not dots. */
+const DOT_CENTER_RADIUS = 0.92;
 const MIN_BALL_PIXELS = 35;
+
+function lumaAt(rgba: Uint8ClampedArray, idx: number): number {
+  return 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
+}
+
+/** Darkest value each pixel takes across frames: the scene with any moving bright ball removed. */
+export function accumulateBackground(background: Uint8Array | null, rgba: Uint8ClampedArray): Uint8Array {
+  const n = rgba.length / 4;
+  const out = background ?? new Uint8Array(n).fill(255);
+  for (let i = 0; i < n; i++) {
+    const luma = lumaAt(rgba, i * 4);
+    if (luma < out[i]) out[i] = luma;
+  }
+  return out;
+}
+
+type Blob = { count: number; minX: number; maxX: number; minY: number; maxY: number };
+
+function findBrightBlobs(rgba: Uint8ClampedArray, width: number, height: number, background?: Uint8Array): Blob[] {
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < mask.length; i++) {
+    const idx = i * 4;
+    const luma = lumaAt(rgba, idx);
+    if (luma < BALL_LUMA_THRESHOLD) continue;
+    if (background && luma - background[i] < FOREGROUND_CONTRAST) continue;
+    const r = rgba[idx];
+    const g = rgba[idx + 1];
+    const b = rgba[idx + 2];
+    if (Math.max(r, g, b) - Math.min(r, g, b) < 55) mask[i] = 1;
+  }
+
+  const blobs: Blob[] = [];
+  const stack: number[] = [];
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start]) continue;
+    mask[start] = 0;
+    stack.push(start);
+    const blob: Blob = { count: 0, minX: width, maxX: 0, minY: height, maxY: 0 };
+    while (stack.length > 0) {
+      const p = stack.pop()!;
+      const x = p % width;
+      const y = (p - x) / width;
+      blob.count++;
+      if (x < blob.minX) blob.minX = x;
+      if (x > blob.maxX) blob.maxX = x;
+      if (y < blob.minY) blob.minY = y;
+      if (y > blob.maxY) blob.maxY = y;
+      for (const [ok, q] of [
+        [x > 0, p - 1],
+        [x < width - 1, p + 1],
+        [y > 0, p - width],
+        [y < height - 1, p + width],
+      ] as Array<[boolean, number]>) {
+        if (ok && mask[q]) {
+          mask[q] = 0;
+          stack.push(q);
+        }
+      }
+    }
+    if (blob.count >= MIN_BALL_PIXELS) blobs.push(blob);
+  }
+  return blobs;
+}
+
+/** Picks the blob most like a ball: round, mostly filled and, if known, of the expected size. */
+function pickBall(blobs: Blob[], expectedRadiusPx?: number): Blob | null {
+  let best: Blob | null = null;
+  let bestCost = Infinity;
+  for (const blob of blobs) {
+    const w = blob.maxX - blob.minX + 1;
+    const h = blob.maxY - blob.minY + 1;
+    const radius = (w + h) / 4;
+    const aspect = Math.max(w, h) / Math.min(w, h);
+    const fill = blob.count / ((Math.PI / 4) * w * h);
+    if (radius < 4 || aspect > 1.8 || fill < 0.4) continue;
+    if (expectedRadiusPx && (radius < expectedRadiusPx * 0.6 || radius > expectedRadiusPx * 1.7)) continue;
+    const sizeCost = expectedRadiusPx ? Math.abs(Math.log(radius / expectedRadiusPx)) : 1 / radius;
+    const cost = sizeCost + (aspect - 1);
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = blob;
+    }
+  }
+  return best;
+}
 
 /**
  * Detects a bright white 40mm table tennis ball and its interior Spinsight-style dark dots
@@ -20,69 +118,27 @@ const MIN_BALL_PIXELS = 35;
 export function detectBallAndDotsInRgba(
   rgba: Uint8ClampedArray,
   width: number,
-  height: number
+  height: number,
+  options: DetectionOptions = {}
 ): FrameDetectionResult {
-  const totalPixels = width * height;
-  if (rgba.length < totalPixels * 4) {
-    return { found: false, xPx: 0, yPx: 0, radiusPx: 0, dots: [] };
-  }
+  if (rgba.length < width * height * 4) return NOT_FOUND;
 
-  let sumX = 0;
-  let sumY = 0;
-  let count = 0;
-  let minX = width;
-  let maxX = 0;
-  let minY = height;
-  let maxY = 0;
+  const ball = pickBall(findBrightBlobs(rgba, width, height, options.background), options.expectedRadiusPx);
+  if (!ball) return NOT_FOUND;
 
-  // Pass 1: find bright white ball pixels (low saturation, high luma)
-  for (let y = 0; y < height; y++) {
-    const rowOff = y * width * 4;
-    for (let x = 0; x < width; x++) {
-      const idx = rowOff + x * 4;
-      const r = rgba[idx];
-      const g = rgba[idx + 1];
-      const b = rgba[idx + 2];
-      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (luma >= BALL_LUMA_THRESHOLD) {
-        const maxC = Math.max(r, g, b);
-        const minC = Math.min(r, g, b);
-        if (maxC - minC < 55) {
-          sumX += x;
-          sumY += y;
-          count++;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-  }
-
-  if (count < MIN_BALL_PIXELS) {
-    return { found: false, xPx: 0, yPx: 0, radiusPx: 0, dots: [] };
-  }
-
-  const bboxW = maxX - minX + 1;
-  const bboxH = maxY - minY + 1;
   // Use bounding box center (immune to dark dots biasing the white pixel centroid!)
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  const radiusPx = (bboxW + bboxH) / 4;
+  const cx = (ball.minX + ball.maxX) / 2;
+  const cy = (ball.minY + ball.maxY) / 2;
+  const radiusPx = (ball.maxX - ball.minX + ball.maxY - ball.minY + 2) / 4;
 
-  if (radiusPx < 4) {
-    return { found: false, xPx: 0, yPx: 0, radiusPx: 0, dots: [] };
-  }
-
-  // Pass 2: segment connected dark dots strictly inside 0.88 * radiusPx
+  // Pass 2: segment connected dark dots inside the ball
   const searchMinX = Math.max(0, Math.floor(cx - radiusPx));
   const searchMaxX = Math.min(width - 1, Math.ceil(cx + radiusPx));
   const searchMinY = Math.max(0, Math.floor(cy - radiusPx));
   const searchMaxY = Math.min(height - 1, Math.ceil(cy + radiusPx));
   const sw = searchMaxX - searchMinX + 1;
   const sh = searchMaxY - searchMinY + 1;
-  const innerR2 = (radiusPx * 0.88) * (radiusPx * 0.88);
+  const innerR2 = (radiusPx * DOT_SEARCH_RADIUS) ** 2;
 
   const visited = new Uint8Array(sw * sh);
   const darkMask = new Uint8Array(sw * sh);
@@ -94,9 +150,7 @@ export function detectBallAndDotsInRgba(
       const dx = x - cx;
       const dy = y - cy;
       if (dx * dx + dy * dy <= innerR2) {
-        const idx = (y * width + x) * 4;
-        const luma = 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
-        if (luma <= DOT_LUMA_THRESHOLD) {
+        if (lumaAt(rgba, (y * width + x) * 4) <= DOT_LUMA_THRESHOLD) {
           darkMask[sy * sw + sx] = 1;
         }
       }
@@ -142,11 +196,11 @@ export function detectBallAndDotsInRgba(
         }
       }
 
-      if (cCount >= 3 && cCount <= Math.PI * radiusPx * radiusPx * 0.18) {
-        dots.push({
-          x: cSumX / cCount,
-          y: cSumY / cCount,
-        });
+      const x = cSumX / cCount;
+      const y = cSumY / cCount;
+      const onBall = Math.hypot(x - cx, y - cy) <= radiusPx * DOT_CENTER_RADIUS;
+      if (onBall && cCount >= 3 && cCount <= Math.PI * radiusPx * radiusPx * 0.18) {
+        dots.push({ x, y });
       }
     }
   }
@@ -166,20 +220,34 @@ export function processFrameSequence(
   fps: number,
   source: ShotSource = 'video-lab'
 ): { samples: BallFrameSample[]; shot: ShotTelemetry | null } {
+  let background: Uint8Array | null = null;
+  for (const frame of frames) background = accumulateBackground(background, frame.rgba);
+
   const samples: BallFrameSample[] = [];
   for (const frame of frames) {
-    const det = detectBallAndDotsInRgba(frame.rgba, frame.width, frame.height);
-    if (det.found) {
-      samples.push({
-        timestampMs: frame.timestampMs,
-        xPx: det.xPx,
-        yPx: det.yPx,
-        radiusPx: det.radiusPx,
-        dots: det.dots,
-      });
-    }
+    const det = detectBall(frame.rgba, frame.width, frame.height, cal.ballRadiusPx, background);
+    if (det.found) samples.push(toSample(det, frame.timestampMs));
   }
 
-  const shot = analyzeTrajectory(samples, cal, fps, source);
-  return { samples, shot };
+  return { samples, shot: analyzeTrajectory(samples, cal, fps, source) };
+}
+
+/**
+ * Looks for an isolated ball first. Background removal is the fallback for a ball touching something
+ * white, because it would also erase a ball too slow to leave its own footprint.
+ */
+export function detectBall(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  expectedRadiusPx: number,
+  background: Uint8Array | null
+): FrameDetectionResult {
+  const plain = detectBallAndDotsInRgba(rgba, width, height, { expectedRadiusPx });
+  if (plain.found || !background) return plain;
+  return detectBallAndDotsInRgba(rgba, width, height, { expectedRadiusPx, background });
+}
+
+export function toSample(det: FrameDetectionResult, timestampMs: number): BallFrameSample {
+  return { timestampMs, xPx: det.xPx, yPx: det.yPx, radiusPx: det.radiusPx, dots: det.dots };
 }

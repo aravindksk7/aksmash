@@ -98,4 +98,13 @@ describe('Session store, drill evaluator, export & voice callouts (AKS-6)', () =
     expect(formatVoiceCallout(shots[0], 'kmh')).toContain('90 revs');
     expect(formatVoiceCallout(shots[0], 'mph')).toContain('44 miles per hour');
   });
+
+  it('leaves shots without a spin reading out of spin statistics and callouts', () => {
+    const measured = { ...shots[0], spinRps: 80, spinType: 'topspin' as const, confidence: 0.9 };
+    const plain = { ...shots[0], spinRps: 0, spinType: 'no-spin' as const, confidence: 0 };
+    const stats = computeSessionStats([measured, plain]);
+    expect(stats.avgSpinRps).toBe(80);
+    expect(stats.noSpinCount).toBe(0);
+    expect(formatVoiceCallout(plain, 'kmh')).not.toMatch(/spin|revs/);
+  });
 });

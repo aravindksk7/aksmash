@@ -24,6 +24,9 @@ export type CalibrationProfile = {
   netTopYpx: number;
   tiltAngleRad: number;
   ballRadiusPx: number;
+  /** Size of the image the pixel values above refer to. */
+  frameWidth: number;
+  frameHeight: number;
   isValid: boolean;
   warnings: string[];
 };
@@ -34,6 +37,14 @@ export type BallFrameSample = {
   yPx: number;
   radiusPx: number;
   dots: Point2D[];
+};
+
+/** One ball flight as tracked by the native camera, in camera-frame pixels. */
+export type NativeStroke = {
+  samples: BallFrameSample[];
+  frameWidth: number;
+  frameHeight: number;
+  fps: number;
 };
 
 export type ShotSource = 'native-ble' | 'native-camera' | 'web-simulator' | 'video-lab';
@@ -82,12 +93,14 @@ export type CameraCapabilities = {
   isNative: boolean;
 };
 
+export type BallMarkingsMode = 'spinsight-dotted' | 'standard-plain';
+
 export type SensorStatus = {
   capturing: boolean;
   actualFps: number;
   shutterDenominator: number;
-  trackingState: 'idle' | 'searching' | 'tracking' | 'cooldown';
-  ballMarkingsMode: 'spinsight-dotted' | 'standard-plain';
+  trackingState: 'idle' | 'searching' | 'tracking' | 'error';
+  ballMarkingsMode: BallMarkingsMode;
 };
 
 export type SessionStats = {

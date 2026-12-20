@@ -1,4 +1,4 @@
-import { computePowerMetrics } from './ballPhysics';
+import { computePowerMetrics, magnusVertical } from './ballPhysics';
 import type { CalibrationProfile, ShotTelemetry, SpinType } from './types';
 
 type Vec3 = [number, number, number];
@@ -14,7 +14,15 @@ export type SyntheticSequenceParams = {
   ballRadiusPx: number;
   cal: CalibrationProfile;
   launchAngleDeg?: number;
+  /** How the dot pattern is turned when the flight starts; defaults to an arbitrary tilt. */
+  ballOrientation?: { axis: [number, number, number]; angleRad: number };
 };
+
+/**
+ * Spinning exactly about the spiral's own axis makes turns of +137.5° look nearly identical, which a
+ * real ball landing at a random orientation almost never does.
+ */
+const DEFAULT_ORIENTATION = { axis: [1, 0.4, 0.2] as [number, number, number], angleRad: 1.1 };
 
 export type SyntheticFrame = {
   rgba: Uint8ClampedArray;
@@ -67,11 +75,16 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
 
   // For left-to-right (+X) flight: 0° topspin -> (0,0,-1), 180° backspin -> (0,0,+1), ±90° -> (0,±1,0)
   const spinAxis: Vec3 = [0, Math.sin(axisRad), -Math.cos(axisRad)];
-  const dots3D = createSpinsightDotPattern();
+  const orientation = params.ballOrientation ?? DEFAULT_ORIENTATION;
+  const dots3D = createSpinsightDotPattern().map((d) => rotateVec(d, orientation.axis, orientation.angleRad));
 
   const speedMs = speedKmh / 3.6;
   const vxPx = speedMs * Math.cos(launchRad) * cal.pixelsPerMeter;
   const vyPx = -speedMs * Math.sin(launchRad) * cal.pixelsPerMeter;
+
+  // Real flights curve: gravity plus the lift produced by the spin.
+  const omega = spinAxis.map((a) => a * 2 * Math.PI * spinRps) as Vec3;
+  const ayPx = (9.81 - magnusVertical(omega, 1, speedMs)) * cal.pixelsPerMeter;
 
   const totalDx = vxPx * ((frameCount - 1) / fps);
   const startX = Math.max(ballRadiusPx + 20, width * 0.5 - totalDx * 0.5);
@@ -83,7 +96,7 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
   for (let f = 0; f < frameCount; f++) {
     const tSec = f / fps;
     const cx = startX + vxPx * tSec;
-    const cy = startY + vyPx * tSec;
+    const cy = startY + vyPx * tSec + 0.5 * ayPx * tSec * tSec;
     const angle = 2 * Math.PI * spinRps * tSec;
 
     const rgba = new Uint8ClampedArray(width * height * 4);

@@ -1,4 +1,4 @@
-import type { RemoteCommand, ShotTelemetry, SpinType } from './types';
+import type { RemoteCommand, SensorStatus, ShotTelemetry, SpinType } from './types';
 
 export const AKSMASH_SERVICE_UUID = 'A4530001-5A4B-4D53-4821-000000000001';
 export const AKSMASH_SHOT_CHAR_UUID = 'A4530002-5A4B-4D53-4821-000000000001';
@@ -46,7 +46,6 @@ function clampInt(value: number, min: number, max: number): number {
 
 /**
  * CRC-8-CCITT (polynomial 0x07, init 0x00).
- * Must match Swift AKSmashBleCodec.swift byte-for-byte.
  */
 export function computeCrc8(bytes: Uint8Array): number {
   let crc = 0x00;
@@ -144,6 +143,36 @@ export function decodeShotPacket(
     confidence,
     fps,
     source: 'native-ble',
+  };
+}
+
+const STATUS_PACKET_LENGTH = 8;
+const TRACKING_STATES: SensorStatus['trackingState'][] = ['idle', 'searching', 'tracking', 'error'];
+
+/** version, flags (bit 0 capturing, bit 1 plain ball), tracking state, fps u16, shutter u16, crc8 */
+export function encodeSensorStatus(status: SensorStatus): Uint8Array {
+  const out = new Uint8Array(STATUS_PACKET_LENGTH);
+  const view = new DataView(out.buffer);
+  out[0] = SHOT_PACKET_VERSION;
+  out[1] = (status.capturing ? 1 : 0) | (status.ballMarkingsMode === 'standard-plain' ? 2 : 0);
+  out[2] = TRACKING_STATES.indexOf(status.trackingState);
+  view.setUint16(3, clampInt(status.actualFps, 0, 65535), false);
+  view.setUint16(5, clampInt(status.shutterDenominator, 0, 65535), false);
+  out[7] = computeCrc8(out.subarray(0, 7));
+  return out;
+}
+
+export function decodeSensorStatus(bytes: Uint8Array): SensorStatus {
+  if (bytes.length !== STATUS_PACKET_LENGTH) throw new Error('Invalid AKSmash status length');
+  if (bytes[7] !== computeCrc8(bytes.subarray(0, 7))) throw new Error('AKSmash status CRC-8 mismatch');
+  if (bytes[0] !== SHOT_PACKET_VERSION) throw new Error(`Unsupported AKSmash packet version: ${bytes[0]}`);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return {
+    capturing: (bytes[1] & 1) !== 0,
+    actualFps: view.getUint16(3, false),
+    shutterDenominator: view.getUint16(5, false),
+    trackingState: TRACKING_STATES[bytes[2]] ?? 'error',
+    ballMarkingsMode: (bytes[1] & 2) !== 0 ? 'standard-plain' : 'spinsight-dotted',
   };
 }
 

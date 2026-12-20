@@ -8,14 +8,21 @@ import {
   Upload,
 } from 'lucide-react';
 import { computeCalibration } from '../core/calibration';
+import { analyzeVideo } from '../core/videoAnalyzer';
 import { renderSyntheticBallSequence, generateSimulatedShot } from '../core/ballSimulator';
 import { processFrameSequence } from '../core/frameTracker';
 import { bytesToHex, decodeShotPacket, encodeShotPacket, hexToBytes } from '../core/bleCodec';
-import type { ShotTelemetry } from '../core/types';
+import type { CalibrationProfile, ShotTelemetry } from '../core/types';
 
 type LabViewProps = {
+  /** The camera screen's calibration, also used for imported clips. */
+  calibration: CalibrationProfile;
   onSendShotToDisplay: (shot: ShotTelemetry) => void;
 };
+
+// Same framing as the iPhone: the whole table at 1080p, so the ball is only ~12 px in radius.
+const FRAME_W = 1920;
+const FRAME_H = 1080;
 
 type AccuracyRun = {
   truthSpeed: number;
@@ -26,12 +33,16 @@ type AccuracyRun = {
   framesAnalyzed: number;
 };
 
-export function LabView({ onSendShotToDisplay }: LabViewProps) {
+export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
   const [truthSpeed, setTruthSpeed] = useState(52);
   const [truthSpin, setTruthSpin] = useState(72);
   const [truthAxis, setTruthAxis] = useState(0);
   const [accuracy, setAccuracy] = useState<AccuracyRun | null>(null);
   const [videoNote, setVideoNote] = useState<string | null>(null);
+  const [videoShot, setVideoShot] = useState<ShotTelemetry | null>(null);
+  const [videoBusy, setVideoBusy] = useState(false);
+  const [videoFps, setVideoFps] = useState(240);
+  const [videoStart, setVideoStart] = useState(0);
 
   // BLE 20-byte Packet Inspector
   const [packetHex, setPacketHex] = useState(() => bytesToHex(encodeShotPacket(generateSimulatedShot('topspin-loop'))));
@@ -44,22 +55,22 @@ export function LabView({ onSendShotToDisplay }: LabViewProps) {
 
   const runSyntheticVerification = () => {
     const cal = computeCalibration({
-      leftEdge: { x: 40, y: 280 },
-      netTop: { x: 320, y: 248 },
-      rightEdge: { x: 600, y: 280 },
-      frameWidth: 640,
-      frameHeight: 320,
+      leftEdge: { x: 154, y: 840 },
+      netTop: { x: 960, y: 750 },
+      rightEdge: { x: 1766, y: 840 },
+      frameWidth: FRAME_W,
+      frameHeight: FRAME_H,
     });
 
     const seq = renderSyntheticBallSequence({
-      width: 640,
-      height: 320,
+      width: FRAME_W,
+      height: FRAME_H,
       speedKmh: truthSpeed,
       spinRps: truthSpin,
       spinAxisDeg: truthAxis,
       fps: 240,
       frameCount: 10,
-      ballRadiusPx: 30,
+      ballRadiusPx: cal.ballRadiusPx,
       cal,
     });
 
@@ -123,10 +134,36 @@ export function LabView({ onSendShotToDisplay }: LabViewProps) {
     }
   };
 
-  const handleVideoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleVideoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    setVideoNote(`Loaded "${file.name}" (${(file.size / 1024 / 1024).toFixed(2)} MB) — ready for 240fps frame extraction on device.`);
+    setVideoBusy(true);
+    setVideoShot(null);
+    try {
+      const { shot, framesRead, ballFrames } = await analyzeVideo(file, {
+        fps: videoFps,
+        startSec: videoStart,
+        calibration,
+        onProgress: (done) => setVideoNote(`Analyzing "${file.name}": ${Math.round(done * 100)}%`),
+      });
+      setVideoShot(shot);
+      if (shot) {
+        const spin =
+          shot.confidence > 0
+            ? `${shot.spinRps} rps ${shot.spinType} (${Math.round(shot.confidence * 100)}% confidence)`
+            : 'spin not measured';
+        setVideoNote(`${shot.speedKmh} km/h · ${spin} from ${ballFrames} frames`);
+      } else {
+        setVideoNote(
+          `No ball flight found in ${framesRead} frames. Check the start time and the calibration on the Camera screen.`
+        );
+      }
+    } catch (err) {
+      setVideoNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVideoBusy(false);
+    }
   };
 
   return (
@@ -145,16 +182,58 @@ export function LabView({ onSendShotToDisplay }: LabViewProps) {
             </p>
           </div>
         </div>
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 text-xs font-bold uppercase text-slate-100 transition hover:bg-slate-700">
-          <Upload className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-          Load Slow-Mo Video
-          <input type="file" accept="video/*" onChange={handleVideoFile} className="hidden" />
-        </label>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <span>Captured at</span>
+            <select
+              value={videoFps}
+              onChange={(e) => setVideoFps(Number(e.target.value))}
+              data-testid="lab-video-fps"
+              className="min-h-[44px] rounded-lg border border-slate-700 bg-slate-900 px-2 text-sm font-semibold text-white"
+            >
+              <option value={240}>240 fps</option>
+              <option value={120}>120 fps</option>
+              <option value={60}>60 fps</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <span>Start (s)</span>
+            <input
+              type="number"
+              min={0}
+              step={0.5}
+              value={videoStart}
+              onChange={(e) => setVideoStart(Math.max(0, Number(e.target.value)))}
+              className="min-h-[44px] w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 text-sm font-semibold text-white tabular-nums"
+            />
+          </label>
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 text-xs font-bold uppercase text-slate-100 transition hover:bg-slate-700">
+            <Upload className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+            {videoBusy ? 'Analyzing…' : 'Analyze 1 s of Video'}
+            <input
+              type="file"
+              accept="video/*"
+              disabled={videoBusy}
+              onChange={(e) => void handleVideoFile(e)}
+              data-testid="lab-video-input"
+              className="hidden"
+            />
+          </label>
+        </div>
       </section>
 
       {videoNote && (
         <div className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2.5 text-sm text-cyan-200">
-          {videoNote}
+          <span data-testid="lab-video-note">{videoNote}</span>
+          {videoShot && (
+            <button
+              type="button"
+              onClick={() => onSendShotToDisplay(videoShot)}
+              className="ml-3 min-h-[44px] cursor-pointer rounded-lg border border-cyan-500/40 px-3 text-xs font-bold uppercase"
+            >
+              Send to iPad
+            </button>
+          )}
         </div>
       )}
 
@@ -207,8 +286,8 @@ export function LabView({ onSendShotToDisplay }: LabViewProps) {
 
           <canvas
             ref={previewCanvasRef}
-            width={640}
-            height={320}
+            width={FRAME_W}
+            height={FRAME_H}
             className="w-full rounded-xl border border-slate-700 bg-[#0D1322]"
           />
 
@@ -271,7 +350,7 @@ export function LabView({ onSendShotToDisplay }: LabViewProps) {
             20-Byte BLE Packet Hex &amp; CRC-8 Inspector
           </h2>
           <p className="text-xs leading-relaxed text-slate-400">
-            Exact Big-Endian payload transmitted between iPhone (<code className="text-slate-200">AKSmashBluetoothPlugin.swift</code>) and iPad (<code className="text-slate-200">bleCodec.ts</code>).
+            Exact Big-Endian payload sent from the iPhone to the iPad, encoded and checked by <code className="text-slate-200">bleCodec.ts</code> on both.
             Flip any byte to verify CRC-8 corruption rejection.
           </p>
 

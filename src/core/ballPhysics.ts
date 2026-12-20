@@ -13,7 +13,12 @@ const PRO_SPEED_BENCHMARK_KMH = 110;
 const PRO_SPIN_BENCHMARK_RPS = 140;
 const PRO_POWER_SPIN_REF_RPS = 130;
 const MAX_HEMISPHERE_R2 = 0.96;
-const MAX_ANGULAR_STEP_RAD = 1.6;
+/** Fastest spin worth considering when deciding whether a reading could be an alias. */
+const MAX_PLAUSIBLE_SPIN_RPS = 150;
+const MIN_SPIN_FPS = 100;
+const AMBIGUOUS_CONFIDENCE = 0.5;
+const GRAVITY_MS2 = 9.81;
+const AIR_DENSITY = 1.2;
 const NO_SPIN_THRESHOLD_RPS = 8;
 
 function clamp(v: number, min: number, max: number): number {
@@ -45,6 +50,10 @@ function norm3(a: Vec3): number {
 
 function sub3(a: Vec3, b: Vec3): Vec3 {
   return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function scale3(a: Vec3, k: number): Vec3 {
+  return [a[0] * k, a[1] * k, a[2] * k];
 }
 
 function rotateAroundAxis(v: Vec3, omegaDt: Vec3): Vec3 {
@@ -108,11 +117,13 @@ function solve3x3(A: number[][], b: Vec3): Vec3 | null {
   return x;
 }
 
+type DotPair = [from: Vec3, to: Vec3, lag: number];
+
 /**
  * Refines the incremental rotation vector w = omega * dt between matched 3D unit vectors (p1 -> p2)
  * using Gauss-Newton iterations over Rodrigues rotation.
  */
-function solveRotationVector(pairs: Array<[Vec3, Vec3]>, initial: Vec3): Vec3 | null {
+function solveRotationVector(pairs: DotPair[], initial: Vec3): Vec3 | null {
   if (pairs.length < 2) return null;
   let w: Vec3 = [...initial];
   const eps = 1e-4;
@@ -125,14 +136,14 @@ function solveRotationVector(pairs: Array<[Vec3, Vec3]>, initial: Vec3): Vec3 | 
     ];
     const JTr: Vec3 = [0, 0, 0];
 
-    for (const [p1, p2] of pairs) {
-      const pred = rotateAroundAxis(p1, w);
+    for (const [p1, p2, lag] of pairs) {
+      const pred = rotateAroundAxis(p1, scale3(w, lag));
       const err = sub3(pred, p2);
       const Jcols: Vec3[] = [];
       for (let k = 0; k < 3; k++) {
         const wp: Vec3 = [w[0], w[1], w[2]];
         wp[k] += eps;
-        const predP = rotateAroundAxis(p1, wp);
+        const predP = rotateAroundAxis(p1, scale3(wp, lag));
         Jcols.push([
           (predP[0] - pred[0]) / eps,
           (predP[1] - pred[1]) / eps,
@@ -268,130 +279,188 @@ function classifySpin(spinRps: number, axisVector: Vec3, flightDirX: number): { 
   return { spinAxisDeg, spinType };
 }
 
-function matchHemisphereDots(dotsA: Vec3[], dotsB: Vec3[]): Array<[Vec3, Vec3]> {
-  const candidates: Array<{ i: number; j: number; angle: number }> = [];
-  for (let i = 0; i < dotsA.length; i++) {
-    for (let j = 0; j < dotsB.length; j++) {
-      const cosA = clamp(dot3(dotsA[i], dotsB[j]), -1, 1);
-      const angle = Math.acos(cosA);
-      if (angle <= MAX_ANGULAR_STEP_RAD) {
-        candidates.push({ i, j, angle });
+/** Two frames and how many frame intervals apart they are. */
+type FramePair = { a: Vec3[]; b: Vec3[]; lag: number };
+
+const MAX_LAG = 6;
+const COARSE_CANDIDATES = 200;
+
+const VISIBLE_Z = 0.35;
+
+/** Matches A rotated by w against B. `expected` counts dots that should still face the camera. */
+function matchDots(a: Vec3[], b: Vec3[], w: Vec3, gate: number): { pairs: Array<[Vec3, Vec3]>; score: number; expected: number } {
+  const pairs: Array<[Vec3, Vec3]> = [];
+  let score = 0;
+  let expected = 0;
+  for (const dot of a) {
+    const p = rotateAroundAxis(dot, w);
+    if (p[2] < VISIBLE_Z) continue;
+    expected++;
+    let best: Vec3 | null = null;
+    let bestD2 = gate * gate;
+    for (const q of b) {
+      const dx = p[0] - q[0];
+      const dy = p[1] - q[1];
+      const dz = p[2] - q[2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = q;
       }
     }
+    if (best) {
+      pairs.push([dot, best]);
+      score += 1 - bestD2 / (gate * gate);
+    }
   }
-  candidates.sort((a, b) => a.angle - b.angle);
+  return { pairs, score, expected };
+}
 
-  const usedA = new Set<number>();
-  const usedB = new Set<number>();
-  const pairs: Array<[Vec3, Vec3]> = [];
-
-  for (const c of candidates) {
-    if (usedA.has(c.i) || usedB.has(c.j)) continue;
-    usedA.add(c.i);
-    usedB.add(c.j);
-    pairs.push([dotsA[c.i], dotsB[c.j]]);
+/** Share of dots, over all frame pairs and both time directions, that land where w predicts. */
+function scoreRotation(frames: FramePair[], w: Vec3, gate: number): { score: number; matched: number } {
+  let score = 0;
+  let expected = 0;
+  let matched = 0;
+  for (const { a, b, lag } of frames) {
+    for (const m of [matchDots(a, b, scale3(w, lag), gate), matchDots(b, a, scale3(w, -lag), gate)]) {
+      score += m.score;
+      expected += m.expected;
+      matched += m.pairs.length;
+    }
   }
-  return pairs;
+  // The constant keeps rotations that predict almost no visible dots from winning by default.
+  return { score: score / (expected + 4), matched };
+}
+
+const ROTATION_GRID: Vec3[] = (() => {
+  const step = 0.22;
+  const n = Math.ceil(Math.PI / step);
+  const grid: Vec3[] = [];
+  for (let i = -n; i <= n; i++)
+    for (let j = -n; j <= n; j++)
+      for (let k = -n; k <= n; k++) {
+        const w: Vec3 = [i * step, j * step, k * step];
+        if (norm3(w) <= Math.PI + step / 2) grid.push(w);
+      }
+  return grid;
+})();
+
+/** Maps a rotation vector to the equivalent one of at most half a turn. */
+function wrapRotation(w: Vec3): Vec3 {
+  const angle = norm3(w);
+  if (angle <= Math.PI) return w;
+  const k = (angle - 2 * Math.PI) / angle;
+  return [w[0] * k, w[1] * k, w[2] * k];
 }
 
 /**
- * Finds the best consensus rotation vector w from matched dot pairs, using an angular-velocity
- * consensus step to handle dots rotating around the camera Z-axis (topspin/backspin) as well
- * as X/Y axes (sidespin). Uses RANSAC-style pair consensus followed by Gauss-Newton refinement.
+ * Finds the single per-frame rotation that best explains every frame pair at once. Spin is constant
+ * over a flight this short, so pooling all pairs works even when few dots stay visible per pair.
  */
-function findConsensusRotation(dotsA: Vec3[], dotsB: Vec3[], hintW?: Vec3): { w: Vec3; pairs: Array<[Vec3, Vec3]>; medianErr: number } | null {
-  const candidates: Array<{ w: Vec3; pairs: Array<[Vec3, Vec3]>; inliers: number; medianErr: number }> = [];
-
-  // Build candidate rotations from: (1) hintW if available, (2) nearest-neighbor pairs, (3) 1-pair hypotheses around cardinal axes
-  const basePairs = matchHemisphereDots(dotsA, dotsB);
-  const seedWs: Vec3[] = [];
-  if (hintW && norm3(hintW) > 0.05) seedWs.push(hintW);
-
-  // Average cross-product seed from nearest-neighbor pairs
-  if (basePairs.length >= 2) {
-    let sx = 0;
-    let sy = 0;
-    let sz = 0;
-    for (const [a, b] of basePairs) {
-      const c = cross3(a, b);
-      const cn = norm3(c);
-      const ang = Math.acos(clamp(dot3(a, b), -1, 1));
-      if (cn > 1e-4 && ang > 1e-3) {
-        sx += (c[0] / cn) * ang;
-        sy += (c[1] / cn) * ang;
-        sz += (c[2] / cn) * ang;
-      }
+function findConsensusRotation(frames: FramePair[]): { w: Vec3; score: number; margin: number; matched: number } | null {
+  // Eight pairs spread over the flight are enough to rank the coarse grid.
+  const adjacent = frames.filter((f) => f.lag < 1.5);
+  const stride = Math.max(1, Math.floor(adjacent.length / 8));
+  const subset = adjacent.filter((_, i) => i % stride === 0).slice(0, 8);
+  const coarse = ROTATION_GRID.map((w) => {
+    let score = 0;
+    let expected = 0;
+    for (const { a, b } of subset) {
+      const m = matchDots(a, b, w, 0.35);
+      score += m.score;
+      expected += m.expected;
     }
-    seedWs.push([sx / basePairs.length, sy / basePairs.length, sz / basePairs.length]);
+    return { w, score: score / (expected + 2) };
+  }).sort((p, q) => q.score - p.score);
+
+  const refined: Array<{ w: Vec3; score: number; matched: number }> = [];
+  for (const { w: seed } of coarse.slice(0, COARSE_CANDIDATES)) {
+    let w = seed;
+    // Lock on with neighbouring frames, then extend to wider gaps as the estimate sharpens.
+    for (const [gate, maxLag] of [[0.35, 1.5], [0.25, 1.5], [0.2, 2.5], [0.2, MAX_LAG + 0.5]]) {
+      const pairs = frames.flatMap(({ a, b, lag }): DotPair[] =>
+        lag > maxLag ? [] : matchDots(a, b, scale3(w, lag), gate).pairs.map(([p, q]) => [p, q, lag])
+      );
+      w = solveRotationVector(pairs, w) ?? w;
+    }
+    w = wrapRotation(w);
+    refined.push({ w, ...scoreRotation(frames, w, 0.2) });
   }
+  refined.sort((p, q) => q.score - p.score);
+  const best = refined[0];
+  if (!best || best.matched < 4) return null;
 
-  // Test zero-rotation seed too (crucial for flat/no-spin balls)
-  seedWs.push([0, 0, 0]);
-
-  // Also test pure Z-axis (topspin/backspin) and Y-axis (sidespin) angle sweeps up to max step
-  // so fast spins where nearest-neighbor jumps to the wrong dot still lock cleanly!
-  const stepAngles = [-3.0, -2.5, -2.0, -1.5, -1.0, -0.5, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0];
-  for (const ang of stepAngles) {
-    seedWs.push([0, 0, ang]);
-    seedWs.push([0, ang, 0]);
-  }
-
-  for (const seed of seedWs) {
-    const rotA = dotsA.map((p) => rotateAroundAxis(p, seed));
-    const idxPairs: Array<[number, number, number]> = [];
-    for (let i = 0; i < rotA.length; i++) {
-      let bestJ = -1;
-      let bestDist = 0.55;
-      for (let j = 0; j < dotsB.length; j++) {
-        const d = norm3(sub3(rotA[i], dotsB[j]));
-        if (d < bestDist) {
-          bestDist = d;
-          bestJ = j;
-        }
-      }
-      if (bestJ >= 0) idxPairs.push([i, bestJ, bestDist]);
-    }
-    idxPairs.sort((a, b) => a[2] - b[2]);
-    const usedA = new Set<number>();
-    const usedB = new Set<number>();
-    const pairs: Array<[Vec3, Vec3]> = [];
-    for (const [i, j] of idxPairs) {
-      if (usedA.has(i) || usedB.has(j)) continue;
-      usedA.add(i);
-      usedB.add(j);
-      pairs.push([dotsA[i], dotsB[j]]);
-    }
-    if (pairs.length < 2) continue;
-
-    const refined = solveRotationVector(pairs, seed);
-    if (!refined) continue;
-    const errs = pairs.map(([a, b]) => norm3(sub3(rotateAroundAxis(a, refined), b)));
-    const inliers = errs.filter((e) => e < 0.08).length;
-    const strictMedErr = median(errs);
-    if (inliers >= Math.min(2, pairs.length) && strictMedErr < 0.18) {
-      candidates.push({ w: refined, pairs, inliers, medianErr: strictMedErr });
-    }
-  }
-
-  if (candidates.length === 0) return null;
-  // Prefer highest inlier count, then lowest median residual, then smallest rotation angle (prevents 2pi aliasing)
-  candidates.sort((a, b) => {
-    // Only prefer more inliers when both have tight residuals; otherwise exact fit wins
-    const aTight = a.medianErr < 0.02;
-    const bTight = b.medianErr < 0.02;
-    if (aTight !== bTight) return aTight ? -1 : 1;
-    if (b.inliers !== a.inliers) return b.inliers - a.inliers;
-    if (Math.abs(a.medianErr - b.medianErr) > 0.005) return a.medianErr - b.medianErr;
-    return norm3(a.w) - norm3(b.w);
+  // A rotation of +pi and -pi about one axis is the same, so compare wrapped differences too.
+  const rival = refined.find((c) => {
+    const direct = norm3(sub3(c.w, best.w));
+    const angle = norm3(c.w);
+    const other: Vec3 = angle > 1e-6 ? (c.w.map((v) => v * (1 - (2 * Math.PI) / angle)) as Vec3) : c.w;
+    return Math.min(direct, norm3(sub3(other, best.w))) > 0.35;
   });
+  return { ...best, margin: best.score - (rival?.score ?? 0) };
+}
 
-  const best = candidates[0];
-  return { w: best.w, pairs: best.pairs, medianErr: best.medianErr };
+/** Least-squares vertical acceleration in m/s², or null when the path is too short, noisy or bounces. */
+function fitVerticalAcceleration(samples: BallFrameSample[], cal: CalibrationProfile): number | null {
+  if (samples.length < 8) return null;
+  const t0 = samples[0].timestampMs;
+  const span = (samples[samples.length - 1].timestampMs - t0) / 1000;
+  if (span <= 0) return null;
+  const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  const rhs: Vec3 = [0, 0, 0];
+  const pts = samples.map((s) => ({
+    u: (s.timestampMs - t0) / 1000 / span,
+    y: pixelToTableMeters({ x: s.xPx, y: s.yPx }, cal).yM,
+  }));
+  for (const { u, y } of pts) {
+    const basis = [1, u, u * u];
+    for (let i = 0; i < 3; i++) {
+      rhs[i] += basis[i] * y;
+      for (let j = 0; j < 3; j++) A[i][j] += basis[i] * basis[j];
+    }
+  }
+  const c = solve3x3(A, rhs);
+  if (!c) return null;
+  const rms = Math.sqrt(
+    pts.reduce((sum, { u, y }) => sum + (y - c[0] - c[1] * u - c[2] * u * u) ** 2, 0) / (pts.length - 3)
+  );
+  if (rms * cal.pixelsPerMeter > 1.5) return null;
+  // Standard error of the second derivative of a quadratic fit over n even samples.
+  const stdErr = (rms * Math.sqrt(720 / pts.length)) / (span * span);
+  return stdErr < 8 ? (2 * c[2]) / (span * span) : null;
+}
+
+/** Vertical Magnus acceleration (m/s², up positive) for a given spin. */
+export function magnusVertical(omega: Vec3, flightDirX: number, speedMs: number): number {
+  const w = norm3(omega);
+  if (w < 1e-6 || speedMs < 1) return 0;
+  const area = Math.PI * ITTF_BALL_RADIUS_M ** 2;
+  const lift = 1 / (2 + speedMs / (w * ITTF_BALL_RADIUS_M));
+  const accel = (0.5 * AIR_DENSITY * area * lift * speedMs * speedMs) / ITTF_BALL_MASS_KG;
+  return accel * (omega[2] / w) * (flightDirX >= 0 ? 1 : -1);
+}
+
+/** Frames given to the rotation search. Its cost grows with every frame, its accuracy barely does. */
+const SPIN_WINDOW_FRAMES = 18;
+
+/** The consecutive samples showing the most dots. */
+export function spinWindow(samples: BallFrameSample[]): BallFrameSample[] {
+  let start = 0;
+  let mostDots = -1;
+  for (let i = 0; i + SPIN_WINDOW_FRAMES <= samples.length; i++) {
+    const dots = samples.slice(i, i + SPIN_WINDOW_FRAMES).reduce((n, s) => n + s.dots.length, 0);
+    if (dots > mostDots) {
+      mostDots = dots;
+      start = i;
+    }
+  }
+  return samples.slice(start, start + SPIN_WINDOW_FRAMES);
 }
 
 export function estimateSpinFromSamples(
   samples: BallFrameSample[],
-  fps: number
+  fps: number,
+  cal?: CalibrationProfile
 ): {
   spinRps: number;
   spinAxisDeg: number;
@@ -399,68 +468,75 @@ export function estimateSpinFromSamples(
   confidence: number;
   axisVector: Vec3;
 } {
-  if (samples.length < 2 || fps <= 0) {
-    return { spinRps: 0, spinAxisDeg: 0, spinType: 'no-spin', confidence: 0, axisVector: [0, 0, -1] };
-  }
+  const unknown = {
+    spinRps: 0,
+    spinAxisDeg: 0,
+    spinType: 'no-spin' as SpinType,
+    confidence: 0,
+    axisVector: [0, 0, -1] as Vec3,
+  };
+  if (samples.length < 2 || fps < MIN_SPIN_FPS) return unknown;
 
-  const omegaEstimates: Vec3[] = [];
-  let matchedPairCount = 0;
-  let framePairsEvaluated = 0;
-  let prevInitialW: Vec3 = [0, 0, 0];
+  const gaps = samples.slice(1).map((s, i) => (s.timestampMs - samples[i].timestampMs) / 1000);
+  const dtSec = median(gaps.filter((g) => g > 1e-5));
+  if (dtSec <= 0) return unknown;
 
-  for (let i = 1; i < samples.length; i++) {
-    const prev = samples[i - 1];
-    const curr = samples[i];
-    const dtSec = (curr.timestampMs - prev.timestampMs) / 1000 || 1 / fps;
-    if (dtSec <= 1e-5) continue;
-
-    const hemiA: Vec3[] = [];
-    for (const d of prev.dots) {
-      const p = projectDotToHemisphere(d, { x: prev.xPx, y: prev.yPx }, prev.radiusPx);
-      if (p) hemiA.push([p.x, p.y, p.z]);
+  const window = spinWindow(samples);
+  const hemispheres = window.map((s) =>
+    s.dots.flatMap((d): Vec3[] => {
+      const p = projectDotToHemisphere(d, { x: s.xPx, y: s.yPx }, s.radiusPx);
+      return p ? [[p.x, p.y, p.z]] : [];
+    })
+  );
+  const frames: FramePair[] = [];
+  for (let i = 0; i < window.length; i++) {
+    for (let j = i + 1; j < window.length; j++) {
+      const lag = (window[j].timestampMs - window[i].timestampMs) / 1000 / dtSec;
+      if (lag > MAX_LAG + 0.5) break;
+      if (hemispheres[i].length < 2 || hemispheres[j].length < 2) continue;
+      frames.push({ a: hemispheres[i], b: hemispheres[j], lag });
     }
-    const hemiB: Vec3[] = [];
-    for (const d of curr.dots) {
-      const p = projectDotToHemisphere(d, { x: curr.xPx, y: curr.yPx }, curr.radiusPx);
-      if (p) hemiB.push([p.x, p.y, p.z]);
-    }
-
-    if (hemiA.length < 2 || hemiB.length < 2) continue;
-    framePairsEvaluated++;
-
-    const result = findConsensusRotation(hemiA, hemiB, prevInitialW);
-    if (!result) continue;
-
-    const omega: Vec3 = [result.w[0] / dtSec, result.w[1] / dtSec, result.w[2] / dtSec];
-    omegaEstimates.push(omega);
-    matchedPairCount += result.pairs.length;
-    prevInitialW = result.w;
   }
+  if (!frames.some((f) => f.lag < 1.5)) return unknown;
 
-  if (omegaEstimates.length === 0) {
-    return { spinRps: 0, spinAxisDeg: 0, spinType: 'no-spin', confidence: 0, axisVector: [0, 0, -1] };
-  }
+  const fit = findConsensusRotation(frames);
+  if (!fit) return unknown;
 
-  const wx = median(omegaEstimates.map((o) => o[0]));
-  const wy = median(omegaEstimates.map((o) => o[1]));
-  const wz = median(omegaEstimates.map((o) => o[2]));
-  const mag = norm3([wx, wy, wz]);
-  const spinRps = mag / (2 * Math.PI);
-  const axisVector: Vec3 = mag > 1e-6 ? [wx / mag, wy / mag, wz / mag] : [0, 0, -1];
+  let confidence =
+    clamp(fit.score / 0.8, 0, 1) * clamp(fit.margin / 0.2, 0, 1) * clamp(fit.matched / 20, 0, 1);
 
+  // Frames only show rotation modulo one turn: w and its long-way-round twin look identical.
+  let omega = fit.w.map((v) => v / dtSec) as Vec3;
   const flightDirX = samples[samples.length - 1].xPx - samples[0].xPx;
-  const { spinAxisDeg, spinType } = classifySpin(spinRps, axisVector, flightDirX);
+  const angle = norm3(fit.w);
+  const aliasRps = (2 * Math.PI - angle) / dtSec / (2 * Math.PI);
+  if (angle > 1e-3 && aliasRps <= MAX_PLAUSIBLE_SPIN_RPS) {
+    const alias = fit.w.map((v) => (v * (1 - (2 * Math.PI) / angle)) / dtSec) as Vec3;
+    const ay = cal ? fitVerticalAcceleration(samples, cal) : null;
+    let resolved = false;
+    if (cal && ay !== null) {
+      const speedMs = computeSpeedMetrics(samples, cal).speedMs;
+      const direct = magnusVertical(omega, flightDirX, speedMs);
+      const other = magnusVertical(alias, flightDirX, speedMs);
+      const directErr = Math.abs(ay + GRAVITY_MS2 - direct);
+      const otherErr = Math.abs(ay + GRAVITY_MS2 - other);
+      resolved =
+        Math.abs(direct - other) > 10 && Math.max(directErr, otherErr) > 2 * Math.min(directErr, otherErr);
+      if (resolved && otherErr < directErr) omega = alias;
+    }
+    if (!resolved) confidence = Math.min(confidence, AMBIGUOUS_CONFIDENCE);
+  }
 
-  const avgPairsPerFrame = framePairsEvaluated > 0 ? matchedPairCount / framePairsEvaluated : 0;
-  const coverage = clamp(omegaEstimates.length / Math.max(1, samples.length - 1), 0, 1);
-  const pairScore = clamp(avgPairsPerFrame / 5, 0, 1);
-  const confidence = Number(clamp(0.45 * coverage + 0.55 * pairScore, 0, 1).toFixed(2));
+  const mag = norm3(omega);
+  const spinRps = mag / (2 * Math.PI);
+  const axisVector: Vec3 = mag > 1e-6 ? [omega[0] / mag, omega[1] / mag, omega[2] / mag] : [0, 0, -1];
+  const { spinAxisDeg, spinType } = classifySpin(spinRps, axisVector, flightDirX);
 
   return {
     spinRps: Number(spinRps.toFixed(2)),
     spinAxisDeg: Number(spinAxisDeg.toFixed(1)),
     spinType,
-    confidence,
+    confidence: Number(confidence.toFixed(2)),
     axisVector,
   };
 }
@@ -511,12 +587,12 @@ export function analyzeTrajectory(
   const speed = computeSpeedMetrics(samples, cal);
   if (speed.speedMs <= 0.1) return null;
 
-  const spin = estimateSpinFromSamples(samples, fps);
+  const spin = estimateSpinFromSamples(samples, fps, cal);
   const power = computePowerMetrics(speed.speedMs, spin.spinRps);
 
   return {
     id: `shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    timestampMs: samples[samples.length - 1].timestampMs || Date.now(),
+    timestampMs: Date.now(),
     speedKmh: Number(speed.speedKmh.toFixed(1)),
     speedMph: Number(speed.speedMph.toFixed(1)),
     spinRps: Number(spin.spinRps.toFixed(1)),
