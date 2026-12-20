@@ -10,5 +10,7 @@ Pod::Spec.new do |s|
   s.ios.deployment_target = '15.0'
   s.dependency 'Capacitor'
   s.swift_version = '5.9'
+  # Unoptimized Swift cannot keep up with 240 frames per second, even in a Debug build of the app.
+  s.pod_target_xcconfig = { 'SWIFT_OPTIMIZATION_LEVEL' => '-O' }
   s.frameworks = 'AVFoundation', 'CoreBluetooth', 'CoreVideo', 'CoreMedia', 'Accelerate'
 end

@@ -10,14 +10,17 @@ import {
 } from 'lucide-react';
 import { ITTF_TABLE_LENGTH_M } from '../core/calibration';
 import { CALIBRATION_FRAME, type CameraConfig } from '../core/cameraConfig';
+import { hasSpinReading } from '../core/sessionStore';
 import { generateSimulatedShot, type ShotPreset } from '../core/ballSimulator';
 import type {
   BallMarkingsMode,
   BleConnectionState,
   CalibrationProfile,
   Point2D,
+  SensorStatus,
   ShotTelemetry,
 } from '../core/types';
+import type { CaptureStats } from '../native/aksmashBridge';
 
 export type CameraMode = 'off' | 'preview' | 'capturing';
 
@@ -30,6 +33,9 @@ type CameraViewProps = {
   calibration: CalibrationProfile;
   /** Latest camera picture as a data URL; null while the camera is off. */
   previewImage: string | null;
+  trackingState: SensorStatus['trackingState'];
+  captureStats: CaptureStats | null;
+  missReason: string | null;
   lastSentShot: ShotTelemetry | null;
   sentCount: number;
   undeliveredCount: number;
@@ -67,6 +73,9 @@ export function CameraView({
   config,
   calibration: cal,
   previewImage,
+  trackingState,
+  captureStats,
+  missReason,
   lastSentShot,
   sentCount,
   undeliveredCount,
@@ -86,6 +95,15 @@ export function CameraView({
   const [preset, setPreset] = useState<ShotPreset>('topspin-loop');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const calibrationRef = useRef<HTMLDivElement | null>(null);
+
+  // On a phone held sideways the picture starts below the fold, so bring it up when the camera opens.
+  const cameraOn = mode !== 'off';
+  useEffect(() => {
+    if (cameraOn && window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches) {
+      calibrationRef.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [cameraOn]);
 
   const [preview, setPreview] = useState<HTMLImageElement | null>(null);
   useEffect(() => {
@@ -184,6 +202,14 @@ export function CameraView({
     onBroadcastShot({ ...shot, fps });
   };
 
+  const liveShot = lastSentShot?.source === 'native-camera' ? lastSentShot : null;
+  const ballSeen = capturing && trackingState === 'tracking';
+  const liveStatus = ballSeen
+    ? 'Ball tracked'
+    : capturing
+      ? 'Watching for the ball'
+      : 'Preview only: tap Start Capture to track balls';
+
   const isAdvertisingOrConnected = bleState === 'advertising' || bleState === 'connected';
 
   return (
@@ -266,9 +292,20 @@ export function CameraView({
 
       {/* Calibration Viewport + Settings */}
       <section className="grid gap-5 lg:grid-cols-3">
-        <div className="arena-card flex flex-col gap-3 rounded-2xl p-4 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+        <div
+          ref={calibrationRef}
+          className="arena-card flex flex-col gap-3 rounded-2xl p-4 lg:col-span-2 phone-landscape:grid phone-landscape:grid-cols-[minmax(0,1fr)_9.5rem] phone-landscape:grid-rows-[auto_1fr]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 phone-landscape:col-start-2">
+            <button
+              type="button"
+              onClick={capturing ? onStopCapture : onStartCapture}
+              data-testid="quick-capture-btn"
+              className="hidden min-h-[44px] w-full cursor-pointer items-center justify-center rounded-xl bg-red-600 px-3 text-sm font-bold text-white phone-landscape:flex"
+            >
+              {capturing ? 'Stop Capture' : 'Start Capture'}
+            </button>
+            <div className="flex items-center gap-2 phone-landscape:hidden">
               <Crosshair className="h-4 w-4 text-cyan-400" aria-hidden="true" />
               <h2 className="font-display text-lg font-bold uppercase tracking-wider text-white">
                 3-Point Table Calibration ({ITTF_TABLE_LENGTH_M} m)
@@ -291,18 +328,51 @@ export function CameraView({
             </span>
           </div>
 
-          <canvas
-            ref={canvasRef}
-            width={FRAME_W}
-            height={FRAME_H}
-            onClick={handleCanvasClick}
-            data-testid="calibration-canvas"
-            className={`w-full rounded-xl border ${
-              activeMarker ? 'cursor-crosshair border-amber-400' : 'border-slate-700'
-            }`}
-          />
+          <div className="relative phone-landscape:col-start-1 phone-landscape:row-span-2 phone-landscape:row-start-1">
+            <canvas
+              ref={canvasRef}
+              width={FRAME_W}
+              height={FRAME_H}
+              onClick={handleCanvasClick}
+              data-testid="calibration-canvas"
+              className={`w-full rounded-xl border ${
+                activeMarker ? 'cursor-crosshair border-amber-400' : 'border-slate-700'
+              }`}
+            />
+            {isNative && cameraOn && (
+              <div className="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-center gap-2 text-sm font-bold">
+                <span
+                  role="status"
+                  data-testid="live-status"
+                  className={`rounded-lg px-3 py-1.5 ${
+                    ballSeen ? 'bg-emerald-500 text-slate-950' : 'bg-slate-950/80 text-slate-100'
+                  }`}
+                >
+                  {liveStatus}
+                </span>
+                {capturing && (liveShot || missReason) && (
+                  <span className="rounded-lg bg-slate-950/80 px-3 py-1.5 text-white tabular-nums" data-testid="live-result">
+                    {missReason ??
+                      `${liveShot!.speedKmh.toFixed(1)} km/h · ${
+                        hasSpinReading(liveShot!) ? `${liveShot!.spinRps.toFixed(1)} rps` : 'spin not readable'
+                      }`}
+                  </span>
+                )}
+                {captureStats && (
+                  <span className="rounded-lg bg-slate-950/80 px-3 py-1.5 text-xs text-slate-300 tabular-nums" data-testid="live-stats">
+                    {captureStats.measuredFps} fps · ISO {captureStats.iso}
+                  </span>
+                )}
+                {captureStats?.tooDark && (
+                  <span className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs text-slate-950">
+                    Too dark: add light or use 1/1000 s
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 phone-landscape:col-start-2 phone-landscape:flex-col phone-landscape:items-stretch">
             {(['leftEdge', 'netTop', 'rightEdge'] as CalPointKey[]).map((key) => {
               const label =
                 key === 'leftEdge' ? 'Place Left Edge' : key === 'netTop' ? 'Place Net Top' : 'Place Right Edge';
@@ -322,7 +392,7 @@ export function CameraView({
                 </button>
               );
             })}
-            <span className="ml-auto text-xs text-slate-400 tabular-nums" data-testid="calibration-metrics">
+            <span className="ml-auto text-xs text-slate-400 tabular-nums phone-landscape:ml-0" data-testid="calibration-metrics">
               Tilt: {((cal.tiltAngleRad * 180) / Math.PI).toFixed(1)}° · Ball r: {cal.ballRadiusPx.toFixed(1)} px
             </span>
           </div>
@@ -334,7 +404,7 @@ export function CameraView({
           )}
 
           {cal.warnings.length > 0 && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+            <div className="col-span-full rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
               {cal.warnings.join(' · ')}
             </div>
           )}
@@ -392,8 +462,11 @@ export function CameraView({
 
           <div className="mt-auto flex flex-col gap-2 border-t border-slate-800 pt-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Test BLE Broadcast
+              Connection Test
             </h3>
+            <p className="text-xs text-slate-400">
+              Sends a made-up shot to check the Bluetooth link. Real shots are sent by themselves while capturing.
+            </p>
             <select
               value={preset}
               onChange={(e) => setPreset(e.target.value as ShotPreset)}
@@ -412,7 +485,7 @@ export function CameraView({
               className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 text-sm font-bold text-white transition hover:bg-cyan-500"
             >
               <Send className="h-4 w-4" aria-hidden="true" />
-              Broadcast Shot to iPad
+              Send Made-Up Shot to iPad
             </button>
             <p className="text-xs text-slate-400 tabular-nums" data-testid="camera-sent-count">
               Packets sent: <strong className="text-white">{sentCount}</strong>

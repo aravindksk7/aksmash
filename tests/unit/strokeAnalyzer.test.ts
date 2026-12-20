@@ -52,4 +52,19 @@ describe('native stroke analysis', () => {
     const before = Date.now();
     expect(analyzeNativeStroke(stroke(20), canvasCal)!.timestampMs).toBeGreaterThanOrEqual(before);
   });
+
+  it('takes its scale from the 40 mm ball when the ball is not in the plane of the table', () => {
+    // Twice as close: everything, ball included, looks twice as big.
+    const near = stroke(10);
+    const cx = near.samples[0].xPx;
+    near.samples = near.samples.map((s) => ({
+      ...s,
+      xPx: cx + (s.xPx - cx) * 2,
+      radiusPx: s.radiusPx * 2,
+      dots: s.dots.map((d) => ({ x: cx + (s.xPx - cx) * 2 + (d.x - s.xPx) * 2, y: s.yPx + (d.y - s.yPx) * 2 })),
+    }));
+    const shot = analyzeNativeStroke(near, canvasCal)!;
+    expect(shot.speedKmh).toBeCloseTo(36, 0);
+    expect(shot.spinRps).toBeCloseTo(60, 0);
+  });
 });

@@ -58,6 +58,8 @@ test('runs the native code path from calibration to export on an emulated iPhone
     await expect
       .poll(async () => Math.abs(parseFloat(await tablet.getByTestId('hero-speed-value').innerText()) / s.speedKmh - 1))
       .toBeLessThan(0.04);
+    await expect(phone.getByTestId('live-status')).toHaveText('Ball tracked');
+    await expect(tablet.getByTestId('camera-status')).toHaveText('Ball tracked');
     const spin = parseFloat(await tablet.getByTestId('hero-spin-value').innerText());
     expect(Math.abs(spin / s.spinRps - 1)).toBeLessThan(0.05);
   }
@@ -86,3 +88,37 @@ test('runs the native code path from calibration to export on an emulated iPhone
 function playStroke(page: Page, index: number): Promise<boolean> {
   return page.evaluate((i) => (window as unknown as { iosEmulator: Emulator }).iosEmulator.hit(i), index);
 }
+
+test('fits the calibration picture and its controls on an iPhone held sideways', async ({ page, context }, info) => {
+  await page.setViewportSize({ width: 852, height: 393 });
+  const cdp = await context.newCDPSession(page);
+  // iPhone 15 Pro in landscape: camera cutout on the sides, home bar below.
+  const insets = { top: 0, left: 59, right: 59, bottom: 21 };
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets });
+  await page.addInitScript({ path: 'tests/emulator/ios-plugins.js' });
+  await page.addInitScript(
+    (options) => (window as unknown as { installIosEmulator: (o: unknown) => void }).installIosEmulator(options),
+    { role: 'camera', strokes }
+  );
+  await page.goto('/');
+  await page.getByTestId('role-camera-card').click();
+  await page.getByTestId('open-preview-btn').click();
+  await page.addStyleTag({ content: '#ios-emulator-bar { display: none !important }' });
+
+  // All visible at once, without scrolling by hand, clear of the cutout and the home bar.
+  for (const id of ['calibration-canvas', 'quick-capture-btn', 'cal-btn-leftEdge', 'cal-btn-netTop', 'cal-btn-rightEdge']) {
+    await expect
+      .poll(async () => {
+        const box = (await page.getByTestId(id).boundingBox())!;
+        return (
+          box.y >= 0 && box.y + box.height <= 393 - insets.bottom &&
+          box.x >= insets.left && box.x + box.width <= 852 - insets.right
+        );
+      }, { message: `${id} fits on screen` })
+      .toBe(true);
+  }
+  const picture = (await page.getByTestId('calibration-canvas').boundingBox())!;
+  expect(picture.width / picture.height).toBeCloseTo(16 / 9, 1);
+  expect(picture.width).toBeGreaterThan(450);
+  await page.screenshot({ path: info.outputPath('landscape.png') });
+});

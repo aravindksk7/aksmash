@@ -37,6 +37,9 @@ export type CaptureSettings = {
 /** `tracking: false` only streams preview pictures, for placing the calibration markers. */
 export type CaptureOptions = CaptureSettings & { fps: number; tracking: boolean };
 
+/** What the camera really delivers, reported once a second. */
+export type CaptureStats = { measuredFps: number; iso: number; tooDark: boolean };
+
 export type CaptureState = { state: 'running' | 'interrupted' | 'error'; message?: string };
 
 type Subscription = Promise<{ remove: () => Promise<void> }>;
@@ -48,6 +51,7 @@ interface NativeAKSmashCameraPlugin {
   updateSettings(options: CaptureSettings): Promise<void>;
   addListener(eventName: 'strokeDetected', listenerFunc: (stroke: NativeStroke) => void): Subscription;
   addListener(eventName: 'captureState', listenerFunc: (state: CaptureState) => void): Subscription;
+  addListener(eventName: 'captureStats', listenerFunc: (stats: CaptureStats) => void): Subscription;
   addListener(eventName: 'previewFrame', listenerFunc: (frame: { jpegBase64: string }) => void): Subscription;
   addListener(
     eventName: 'sensorStatus',
@@ -474,6 +478,8 @@ export const AKSmashCameraService = {
     nativeOnly(() => NativeCamera.addListener('strokeDetected', cb)),
   onCaptureState: (cb: (state: CaptureState) => void) =>
     nativeOnly(() => NativeCamera.addListener('captureState', cb)),
+  onCaptureStats: (cb: (stats: CaptureStats) => void) =>
+    nativeOnly(() => NativeCamera.addListener('captureStats', cb)),
   onPreviewFrame: (cb: (jpegBase64: string) => void) =>
     nativeOnly(() => NativeCamera.addListener('previewFrame', (f) => cb(f.jpegBase64))),
   onSensorStatus: (cb: (status: { trackingState: 'searching' | 'tracking' }) => void) =>

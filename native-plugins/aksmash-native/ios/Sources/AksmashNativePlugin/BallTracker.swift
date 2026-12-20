@@ -45,10 +45,14 @@ public struct BallSample {
 public final class BallTracker {
     public var calibration: TrackerCalibration?
     public var tracksDots = true
-    public var isTracking: Bool { return !samples.isEmpty }
+    /// Whether something is flying through the picture right now.
+    public var isTracking: Bool { return tracks.contains { $0.samples.count >= 4 && $0.isMoving } }
 
-    private let ballLuma = 140
-    private let contrast = 45
+    // Deliberately low: indoors, a shutter fast enough to freeze the ball leaves it grey, not white.
+    private let ballLuma = 50
+    private let contrast = 25
+    private let minRadius = 4.0
+    private let maxTracks = 8
     private let minSamples = 6
     private let maxSamples = 48
     private let maxMissed = 5
@@ -62,31 +66,45 @@ public final class BallTracker {
     private var stride = 1
     private var framesSeen = 0
 
-    private var samples: [BallSample] = []
-    private var missed = 0
-    private var reported = false
+    /// Everything moving that could be the ball. Following them all keeps a sleeve from hiding the ball.
+    private var tracks: [Track] = []
+
+    private struct Track {
+        var samples: [BallSample]
+        var missed = 0
+        var reported = false
+
+        var isMoving: Bool {
+            guard let a = samples.first, let b = samples.last else { return false }
+            return hypot(b.xPx - a.xPx, b.yPx - a.yPx) > b.radiusPx * 4
+        }
+    }
 
     public init() {}
 
     public func reset() {
-        samples.removeAll()
-        missed = 0
-        reported = false
+        tracks.removeAll()
         background.removeAll()
         framesSeen = 0
     }
 
+    /// Relearns the backdrop quickly after the exposure was changed.
+    public func exposureChanged() {
+        framesSeen = min(framesSeen, 1)
+    }
+
     /// Returns the samples of a stroke once the ball has left, turned around or been seen long enough.
-    public func process(luma: UnsafePointer<UInt8>, width: Int, height: Int, bytesPerRow: Int, timestampMs: Double) -> [BallSample]? {
+    public func process(luma: UnsafePointer<UInt8>, width: Int, height: Int, bytesPerRow: Int, timestampMs: Double,
+                        chroma: UnsafePointer<UInt8>? = nil, chromaBytesPerRow: Int = 0) -> [BallSample]? {
         guard let cal = calibration, cal.isValid, cal.frameWidth > 0 else { return nil }
         let scale = Double(width) / cal.frameWidth
         let radius = cal.ballRadiusPx * scale
         let ppm = cal.pixelsPerMeter * scale
         guard radius >= 3 else { return nil }
 
-        let image = Luma(base: luma, width: width, height: height, bytesPerRow: bytesPerRow)
-        let candidates = findBalls(image, radius: radius, tableY: cal.tableYpx * scale, ppm: ppm, tilt: cal.tiltAngleRad)
-        return track(candidates, image: image, radius: radius, ppm: ppm, timestampMs: timestampMs)
+        let image = Luma(base: luma, width: width, height: height, bytesPerRow: bytesPerRow,
+                         chroma: chroma, chromaBytesPerRow: chromaBytesPerRow)
+        return track(findBalls(image, radius: radius), image: image, ppm: ppm, timestampMs: timestampMs)
     }
 
     // MARK: - Detection
@@ -96,7 +114,27 @@ public final class BallTracker {
         let width: Int
         let height: Int
         let bytesPerRow: Int
+        /// Interleaved Cb and Cr at half resolution, when the camera supplies them.
+        let chroma: UnsafePointer<UInt8>?
+        let chromaBytesPerRow: Int
         @inline(__always) func at(_ x: Int, _ y: Int) -> Int { return Int(base[y * bytesPerRow + x]) }
+
+        /// How far the area around a point is from neutral grey; skin is about 25, a white ball under 12.
+        func colorfulness(_ x: Double, _ y: Double, reach: Double) -> Int {
+            guard let chroma = chroma else { return 0 }
+            let x0 = max(0, Int(x - reach) / 2), x1 = min(width / 2 - 1, Int(x + reach) / 2)
+            let y0 = max(0, Int(y - reach) / 2), y1 = min(height / 2 - 1, Int(y + reach) / 2)
+            guard x0 <= x1, y0 <= y1 else { return 0 }
+            var cb = 0, cr = 0
+            for cy in y0...y1 {
+                for cx in x0...x1 {
+                    cb += Int(chroma[cy * chromaBytesPerRow + cx * 2])
+                    cr += Int(chroma[cy * chromaBytesPerRow + cx * 2 + 1])
+                }
+            }
+            let n = (x1 - x0 + 1) * (y1 - y0 + 1)
+            return max(abs(cb / n - 128), abs(cr / n - 128))
+        }
     }
 
     private struct Box {
@@ -114,7 +152,7 @@ public final class BallTracker {
         let x: Double, y: Double, radius: Double, meanLuma: Double, cost: Double
     }
 
-    private func findBalls(_ image: Luma, radius: Double, tableY: Double, ppm: Double, tilt: Double) -> [Candidate] {
+    private func findBalls(_ image: Luma, radius: Double) -> [Candidate] {
         let step = max(1, min(4, Int(radius / 3)))
         let gw = image.width / step, gh = image.height / step
         if background.count != gw * gh || step != stride {
@@ -131,14 +169,11 @@ public final class BallTracker {
         // Settle quickly after start-up or an exposure change, then adapt over about a second.
         let shift: Int32 = framesSeen < 60 ? 3 : 8
         framesSeen += 1
-        // The ball never drops below the table's far corner; skip the floor.
-        let lowest = tableY + (0.1 + abs(tan(tilt)) * 1.5) * ppm
-        let rows = max(0, min(gh, Int(lowest) / step))
         var hits: [Int] = []
         let bright = Int32(ballLuma), delta = Int32(contrast)
         background.withUnsafeMutableBufferPointer { bg in
             mask.withUnsafeMutableBufferPointer { m in
-                for gy in 0..<rows {
+                for gy in 0..<gh {
                     let row = image.base + gy * step * image.bytesPerRow
                     let offset = gy * gw
                     for gx in 0..<gw {
@@ -159,14 +194,14 @@ public final class BallTracker {
 
         var found: [Candidate] = []
         var stack: [Int] = []
-        let largest = Int(2 * radius * 1.7) / step + 2
+        let largest = image.height / 4 / step
         for start in hits where mask[start] == 1 {
             var box = Box()
             mask[start] = 2
             stack.append(start)
             while let p = stack.popLast() {
                 let x = p % gw, y = p / gw
-                box.add(x, y, 0)
+                box.add(x, y, image.at(x * step, y * step) - Int(background[p] >> 8))
                 for ny in max(0, y - 1)...min(gh - 1, y + 1) {
                     for nx in max(0, x - 1)...min(gw - 1, x + 1) where mask[ny * gw + nx] == 1 {
                         mask[ny * gw + nx] = 2
@@ -176,14 +211,17 @@ public final class BallTracker {
             }
             if box.width > largest || box.height > largest { continue }
             let cx = (box.minX + box.maxX) * step / 2, cy = (box.minY + box.maxY) * step / 2
-            if let ball = refine(image, cx: cx, cy: cy, radius: radius) { found.append(ball) }
+            let reach = max(box.width, box.height) * step * 3 / 4 + 2 * step
+            let excess = box.sum / box.count
+            if let ball = refine(image, cx: cx, cy: cy, reach: reach, excess: excess, radius: radius) { found.append(ball) }
         }
         return found
     }
 
     /// Measures a coarse hit at full resolution and rejects it unless it looks like the ball.
-    private func refine(_ image: Luma, cx: Int, cy: Int, radius: Double) -> Candidate? {
-        let reach = Int(radius * 2) + stride
+    /// `excess` is how much brighter than the backdrop it is; its edge is where that has fallen by half.
+    private func refine(_ image: Luma, cx: Int, cy: Int, reach: Int, excess: Int, radius: Double) -> Candidate? {
+        let edge = max(contrast, excess / 2)
         let x0 = max(0, cx - reach), x1 = min(image.width - 1, cx + reach)
         let y0 = max(0, cy - reach), y1 = min(image.height - 1, cy + reach)
         let w = x1 - x0 + 1, h = y1 - y0 + 1
@@ -195,7 +233,7 @@ public final class BallTracker {
             for x in 0..<w {
                 let value = image.at(x0 + x, y0 + y)
                 let gx = min(gridWidth - 1, (x0 + x + stride / 2) / stride)
-                if value >= ballLuma && value - Int(background[gy * gridWidth + gx] >> 8) >= contrast {
+                if value >= ballLuma && value - Int(background[gy * gridWidth + gx] >> 8) >= edge {
                     window[y * w + x] = 1
                 }
             }
@@ -208,14 +246,23 @@ public final class BallTracker {
             best = box
         }
         guard best.count >= 12 else { return nil }
+        // Cut off by the picture's edge, so its center is unknown.
+        guard best.minX > 0, best.minY > 0, best.maxX < image.width - 1, best.maxY < image.height - 1 else { return nil }
 
         let r = Double(best.width + best.height) / 4
         let aspect = Double(max(best.width, best.height)) / Double(min(best.width, best.height))
         let fill = Double(best.count) / (Double.pi / 4 * Double(best.width * best.height))
-        guard r >= radius * 0.6, r <= radius * 1.7, aspect <= 1.8, fill >= 0.4 else { return nil }
+        let x = Double(best.minX + best.maxX) / 2, y = Double(best.minY + best.maxY) / 2
+        let expected = r >= radius * 0.6 && r <= radius * 1.7
+        if expected {
+            guard aspect <= 1.8, fill >= 0.4 else { return nil }
+        } else {
+            // Nearer or farther than the table. Without its size to go by, it has to look more like a ball.
+            guard r >= minRadius, aspect <= 1.5, fill >= 0.65, image.colorfulness(x, y, reach: r / 2) <= 18 else { return nil }
+        }
         return Candidate(
-            x: Double(best.minX + best.maxX) / 2,
-            y: Double(best.minY + best.maxY) / 2,
+            x: x,
+            y: y,
             radius: r,
             meanLuma: Double(best.sum) / Double(best.count),
             cost: abs(log(r / radius)) + aspect - 1
@@ -277,43 +324,63 @@ public final class BallTracker {
 
     // MARK: - Stroke segmentation
 
-    private func track(_ candidates: [Candidate], image: Luma, radius: Double, ppm: Double, timestampMs: Double) -> [BallSample]? {
-        guard let ball = nextBall(candidates, radius: radius, ppm: ppm, timestampMs: timestampMs) else {
-            guard !samples.isEmpty else { return nil }
-            missed += 1
-            return missed >= maxMissed ? finish(radius: radius) : nil
-        }
-        missed = 0
-
+    /// Extends every track with its nearest candidate and returns the first flight that just ended.
+    private func track(_ candidates: [Candidate], image: Luma, ppm: Double, timestampMs: Double) -> [BallSample]? {
+        var free = candidates
         var completed: [BallSample]?
-        if samples.count >= 4, let first = samples.first, let last = samples.last {
-            let heading = last.xPx - first.xPx, move = ball.x - last.xPx
-            if heading * move < 0 && abs(move) > radius * 0.5 && abs(heading) > radius * 2 {
-                completed = finish(radius: radius)  // the other player hit it back
+        // Longest first, so an established flight gets its ball before a newcomer does.
+        tracks.sort { $0.samples.count > $1.samples.count }
+
+        for i in tracks.indices {
+            guard let k = nearest(free, to: tracks[i], ppm: ppm, timestampMs: timestampMs) else {
+                tracks[i].missed += 1
+                if tracks[i].missed >= maxMissed { completed = completed ?? flight(tracks[i]) }
+                continue
+            }
+            let ball = free.remove(at: k)
+            tracks[i].missed = 0
+
+            let samples = tracks[i].samples
+            if samples.count >= 4, let first = samples.first, let last = samples.last {
+                let heading = last.xPx - first.xPx, move = ball.x - last.xPx
+                if heading * move < 0 && abs(move) > ball.radius * 0.5 && abs(heading) > ball.radius * 2 {
+                    completed = completed ?? flight(tracks[i])  // the other player hit it back
+                    tracks[i] = Track(samples: [])
+                }
+            }
+            tracks[i].samples.append(sample(ball, image, timestampMs))
+
+            if tracks[i].samples.count >= maxSamples {
+                if completed == nil, let stroke = flight(tracks[i]) {
+                    completed = stroke
+                    tracks[i].reported = true
+                }
+                // Keep following the same flight.
+                tracks[i].samples.removeFirst(tracks[i].samples.count - minSamples)
             }
         }
 
-        samples.append(BallSample(
-            timestampMs: timestampMs, xPx: ball.x, yPx: ball.y, radiusPx: ball.radius,
-            dots: tracksDots ? findDots(image, ball) : []))
-
-        if samples.count >= maxSamples {
-            if !reported && isMoving(radius: radius) {
-                completed = samples
-                reported = true
-            }
-            samples.removeFirst(samples.count - minSamples)  // keep following the same flight
+        tracks.removeAll { $0.missed >= maxMissed }
+        for ball in free.sorted(by: { $0.cost < $1.cost }).prefix(max(0, maxTracks - tracks.count)) {
+            tracks.append(Track(samples: [sample(ball, image, timestampMs)]))
         }
         return completed
     }
 
-    private func nextBall(_ candidates: [Candidate], radius: Double, ppm: Double, timestampMs: Double) -> Candidate? {
-        guard let last = samples.last else { return candidates.min { $0.cost < $1.cost } }
+    private func sample(_ ball: Candidate, _ image: Luma, _ timestampMs: Double) -> BallSample {
+        return BallSample(timestampMs: timestampMs, xPx: ball.x, yPx: ball.y, radiusPx: ball.radius,
+                          dots: tracksDots ? findDots(image, ball) : [])
+    }
+
+    private func nearest(_ candidates: [Candidate], to track: Track, ppm: Double, timestampMs: Double) -> Int? {
+        guard let last = track.samples.last else { return nil }
         let dt = (timestampMs - last.timestampMs) / 1000
+        let radius = last.radiusPx
         var x = last.xPx, y = last.yPx
-        var gate = maxSpeedMs * ppm * dt + 2 * radius
-        if samples.count >= 2 {
-            let prev = samples[samples.count - 2]
+        // A nearer ball crosses more pixels per metre; its own 20 mm radius gives the scale.
+        var gate = maxSpeedMs * max(ppm, radius / 0.02) * dt + 2 * radius
+        if track.samples.count >= 2 {
+            let prev = track.samples[track.samples.count - 2]
             let k = (timestampMs - last.timestampMs) / max(0.1, last.timestampMs - prev.timestampMs)
             let dx = (last.xPx - prev.xPx) * k, dy = (last.yPx - prev.yPx) * k
             x += dx
@@ -321,23 +388,18 @@ public final class BallTracker {
             // Wide enough to follow the ball when it is hit straight back.
             gate = min(gate, max(3 * radius, 2.2 * hypot(dx, dy) + 2 * radius))
         }
-        return candidates
-            .map { ($0, hypot($0.x - x, $0.y - y)) }
-            .filter { $0.1 <= gate }
-            .min { $0.1 < $1.1 }?.0
+        var best: Int?
+        for (i, c) in candidates.enumerated() where c.radius > radius * 0.6 && c.radius < radius * 1.7 {
+            let distance = hypot(c.x - x, c.y - y)
+            if distance <= gate {
+                gate = distance
+                best = i
+            }
+        }
+        return best
     }
 
-    private func isMoving(radius: Double) -> Bool {
-        guard let a = samples.first, let b = samples.last else { return false }
-        return hypot(b.xPx - a.xPx, b.yPx - a.yPx) > radius * 4
-    }
-
-    private func finish(radius: Double) -> [BallSample]? {
-        let stroke = samples
-        let report = !reported && stroke.count >= minSamples && isMoving(radius: radius)
-        samples.removeAll()
-        missed = 0
-        reported = false
-        return report ? stroke : nil
+    private func flight(_ track: Track) -> [BallSample]? {
+        return !track.reported && track.samples.count >= minSamples && track.isMoving ? track.samples : nil
     }
 }

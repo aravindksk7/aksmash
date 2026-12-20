@@ -1,2 +1,5 @@
 @import "tailwindcss";
 @import "./styles/tokens.css";
+
+/* A phone held sideways: wide, but too short to stack a 16:9 picture and its controls. */
+@custom-variant phone-landscape (@media (orientation: landscape) and (max-height: 500px));

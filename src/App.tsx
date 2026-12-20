@@ -20,6 +20,7 @@ import {
   AKSmashCameraService,
   createBleTransport,
   isNativeIos,
+  type CaptureStats,
   type BleTransport,
   type DiscoveredBleDevice,
 } from './native/aksmashBridge';
@@ -31,6 +32,8 @@ const MAX_SESSION_SHOTS = 5000;
 
 const isShotList = (v: unknown): v is ShotTelemetry[] =>
   Array.isArray(v) && v.every((s) => s && typeof s.id === 'string' && Number.isFinite(s.speedKmh));
+
+const TRACKING_SHOWN_MS = 1200;
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -55,6 +58,9 @@ export default function App() {
   const [remoteCameraStatus, setRemoteCameraStatus] = useState<SensorStatus | null>(null);
   const [sentCount, setSentCount] = useState(0);
   const [undeliveredCount, setUndeliveredCount] = useState(0);
+  const [captureStats, setCaptureStats] = useState<CaptureStats | null>(null);
+  /** Why the last thing tracked did not become a shot. */
+  const [missReason, setMissReason] = useState<string | null>(null);
   const [lastSentShot, setLastSentShot] = useState<ShotTelemetry | null>(null);
   const [lastRemoteCommand, setLastRemoteCommand] = useState<string | null>(null);
   const [streak, setStreak] = useState(0);
@@ -151,6 +157,8 @@ export default function App() {
     setCameraMode('off');
     setTrackingState('idle');
     setPreviewImage(null);
+    setCaptureStats(null);
+    setMissReason(null);
     await attempt(AKSmashCameraService.stopCapture());
   }, [attempt]);
 
@@ -167,6 +175,17 @@ export default function App() {
         else if (recovered) setNotice((current) => (current === previous ? null : current));
       };
     };
+    // The ball is in view for a fraction of a second; keep saying so long enough to read.
+    let trackingHold = 0;
+    const showTracking = (state: 'searching' | 'tracking') => {
+      window.clearTimeout(trackingHold);
+      if (state === 'tracking') setTrackingState(state);
+      trackingHold = window.setTimeout(
+        () => setTrackingState((now) => (now === 'tracking' ? 'searching' : now)),
+        TRACKING_SHOWN_MS
+      );
+    };
+
     const bluetoothNotice = deviceNotice();
     const cameraNotice = deviceNotice();
 
@@ -203,7 +222,16 @@ export default function App() {
       AKSmashCameraService.onStroke((stroke) => {
         if (latest.current.cameraMode !== 'capturing') return;
         const shot = analyzeNativeStroke(stroke, latest.current.calibration);
-        if (!shot) return;
+        if (!shot) {
+          setMissReason(
+            stroke.frameWidth > stroke.frameHeight
+              ? 'Saw something move, but not at a ball\'s speed'
+              : 'Hold the phone in landscape'
+          );
+          return;
+        }
+        setMissReason(null);
+        showTracking('tracking');
         recordIncomingShot(shot);
         void broadcastShot(shot);
       }),
@@ -215,11 +243,13 @@ export default function App() {
       }),
       AKSmashCameraService.onPreviewFrame((jpeg) => setPreviewImage(`data:image/jpeg;base64,${jpeg}`)),
       AKSmashCameraService.onSensorStatus((s) => {
-        if (latest.current.cameraMode === 'capturing') setTrackingState(s.trackingState);
+        if (latest.current.cameraMode === 'capturing') showTracking(s.trackingState);
       }),
+      AKSmashCameraService.onCaptureStats(setCaptureStats),
     ];
 
     return () => {
+      window.clearTimeout(trackingHold);
       for (const stop of unsubscribe) stop();
       transport.dispose();
     };
@@ -238,7 +268,7 @@ export default function App() {
   useEffect(() => {
     if (bleState !== 'connected' || !isCameraDevice) return;
     void attempt(transportRef.current?.broadcastStatus(latest.current.status));
-  }, [attempt, bleState, isCameraDevice, cameraMode, hasProblem, actualFps, shutterDenominator, ballMarkingsMode]);
+  }, [attempt, bleState, isCameraDevice, cameraMode, trackingState, actualFps, shutterDenominator, ballMarkingsMode]);
 
   const handleStartAdvertising = () => {
     void attempt(transportRef.current?.startAdvertising('AKSmash-Cam'));
@@ -272,7 +302,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#090D16] text-slate-100">
+    <div className="min-h-screen bg-[#090D16] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-slate-100">
       <BrandHeader
         screen={screen}
         onNavigate={setScreen}
@@ -334,6 +364,9 @@ export default function App() {
           config={cameraConfig}
           calibration={calibration}
           previewImage={previewImage}
+          trackingState={trackingState}
+          captureStats={captureStats}
+          missReason={missReason}
           lastSentShot={lastSentShot}
           sentCount={sentCount}
           undeliveredCount={undeliveredCount}

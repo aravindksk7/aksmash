@@ -41,6 +41,7 @@ window.installIosEmulator = ({ role, strokes }) => {
   const hit = (index) => {
     if (!camera.on || !camera.tracking) return false;
     const { stroke } = strokes[index];
+    emit('AKSmashCamera', 'captureStats', { measuredFps: 240, iso: 1600, tooDark: false });
     drawPicture(stroke.samples[Math.floor(stroke.samples.length / 2)]);
     emit('AKSmashCamera', 'sensorStatus', { trackingState: 'tracking' });
     setTimeout(() => {
@@ -225,6 +226,7 @@ window.installIosEmulator = ({ role, strokes }) => {
   const note = (text) => noteEl && (noteEl.textContent = text);
   window.addEventListener('DOMContentLoaded', () => {
     const bar = document.createElement('div');
+    bar.id = 'ios-emulator-bar';
     bar.style.cssText =
       'position:fixed;inset:auto 0 0 0;z-index:9999;display:flex;flex-wrap:wrap;gap:6px;align-items:center;' +
       'padding:6px 10px;background:#facc15;color:#111;font:600 12px system-ui';

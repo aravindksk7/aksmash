@@ -1,5 +1,5 @@
 import { analyzeTrajectory } from './ballPhysics';
-import { scaleCalibration } from './calibration';
+import { ITTF_BALL_RADIUS_M, scaleCalibration } from './calibration';
 import type { BallFrameSample, CalibrationProfile, NativeStroke, ShotTelemetry } from './types';
 
 const MIN_SAMPLES = 6;
@@ -25,10 +25,23 @@ export function longestFlight(samples: BallFrameSample[], fps: number): BallFram
   return best.length >= MIN_SAMPLES ? best : [];
 }
 
+/**
+ * The table only gives the scale for balls flying above it. One that looks clearly bigger or smaller is
+ * nearer or farther, so its own 40 mm size is the better ruler.
+ */
+export function scaleToBall(samples: BallFrameSample[], cal: CalibrationProfile): CalibrationProfile {
+  if (samples.length === 0 || !cal.isValid) return cal;
+  const radii = samples.map((s) => s.radiusPx).sort((a, b) => a - b);
+  const radiusPx = radii[Math.floor(radii.length / 2)];
+  const ratio = radiusPx / cal.ballRadiusPx;
+  if (ratio > 0.75 && ratio < 1.35) return cal;
+  return { ...cal, pixelsPerMeter: radiusPx / ITTF_BALL_RADIUS_M, ballRadiusPx: radiusPx };
+}
+
 /** Turns a ball flight tracked by the native camera into a shot, or null if it was not one. */
 export function analyzeNativeStroke(stroke: NativeStroke, calibration: CalibrationProfile): ShotTelemetry | null {
   if (stroke.samples.length < MIN_SAMPLES) return null;
-  const cal = scaleCalibration(calibration, stroke.frameWidth, stroke.frameHeight);
+  const cal = scaleToBall(stroke.samples, scaleCalibration(calibration, stroke.frameWidth, stroke.frameHeight));
   const shot = analyzeTrajectory(stroke.samples, cal, stroke.fps, 'native-camera');
   if (!shot || shot.speedKmh < MIN_SPEED_KMH || shot.speedKmh > MAX_SPEED_KMH) return null;
   return shot;

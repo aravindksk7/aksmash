@@ -176,7 +176,9 @@ export function DisplayView({
               {cameraStatus.trackingState === 'error'
                 ? 'Camera error: check the iPhone'
                 : cameraStatus.capturing
-                  ? `Camera on · ${cameraStatus.actualFps} fps`
+                  ? cameraStatus.trackingState === 'tracking'
+                    ? 'Ball tracked'
+                    : `Camera on · ${cameraStatus.actualFps} fps`
                   : 'Camera off'}
             </span>
           )}

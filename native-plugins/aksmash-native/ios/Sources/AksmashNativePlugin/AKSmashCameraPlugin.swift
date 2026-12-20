@@ -34,6 +34,8 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
     private var epochOffsetMs: Double = 0
     private var lastPreviewMs: Double = 0
     private var previewInFlight = false
+    private var statsStartMs: Double = 0
+    private var statsFrames = 0
 
     // MARK: - Lifecycle
 
@@ -145,6 +147,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
                         self.wantsCapture = true
                         self.isTracking = tracking
                         self.lastPreviewMs = 0
+                        self.statsStartMs = 0
                         self.lastTrackingState = ""
                         call.resolve(["started": true, "actualFps": Int(self.actualFps)])
                     } catch {
@@ -254,12 +257,45 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
             try device.lockForConfiguration()
             let target = CMTime(value: 1, timescale: CMTimeScale(shutterDenominator))
             let duration = CMTimeMaximum(target, device.activeFormat.minExposureDuration)
-            let iso = min(device.activeFormat.maxISO, max(device.activeFormat.minISO, 800))
+            let iso = min(device.activeFormat.maxISO, max(device.activeFormat.minISO, device.iso))
             device.setExposureModeCustom(duration: duration, iso: iso, completionHandler: nil)
             device.unlockForConfiguration()
         } catch {
             // Leave auto exposure if the device denies the lock.
         }
+    }
+
+    /// The shutter stays fixed to freeze the ball, so brightness has to come from the ISO.
+    /// Returns whether the picture is still too dark at the highest ISO.
+    private func meterISO(device: AVCaptureDevice) -> Bool {
+        let format = device.activeFormat
+        let offset = device.exposureTargetOffset  // in stops; negative is under-exposed
+        let wanted = min(format.maxISO, max(format.minISO, device.iso * pow(2, -offset)))
+        if abs(log2(wanted / device.iso)) > 0.25, !tracker.isTracking, (try? device.lockForConfiguration()) != nil {
+            device.setExposureModeCustom(duration: AVCaptureDevice.currentExposureDuration, iso: wanted, completionHandler: nil)
+            device.unlockForConfiguration()
+            tracker.exposureChanged()
+        }
+        return device.iso >= format.maxISO * 0.95 && offset < -1.5
+    }
+
+    /// Once a second: adjusts brightness and reports what the camera really delivers.
+    private func reportStats(timeMs: Double) {
+        statsFrames += 1
+        if statsStartMs == 0 {
+            statsStartMs = timeMs
+            statsFrames = 0
+        }
+        let elapsed = timeMs - statsStartMs
+        guard elapsed >= 1000, let device = activeDevice else { return }
+        let tooDark = meterISO(device: device)
+        notifyListeners("captureStats", data: [
+            "measuredFps": Int((Double(statsFrames) * 1000 / elapsed).rounded()),
+            "iso": Int(device.iso),
+            "tooDark": tooDark,
+        ])
+        statsStartMs = timeMs
+        statsFrames = 0
     }
 
     /// Must run on the main thread.
@@ -293,9 +329,10 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
         let timeMs = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer)) * 1000
 
         if isTracking { track(pixelBuffer, timeMs: timeMs) }
+        reportStats(timeMs: timeMs)
 
         // Frequent pictures while placing markers, occasional ones while capturing.
-        if timeMs - lastPreviewMs >= (isTracking ? 2000 : 300) && !previewInFlight {
+        if timeMs - lastPreviewMs >= (isTracking ? 1000 : 300) && !previewInFlight {
             lastPreviewMs = timeMs
             previewInFlight = true
             sendPreview(pixelBuffer)
@@ -314,7 +351,9 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
             width: width,
             height: height,
             bytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0),
-            timestampMs: timeMs + epochOffsetMs)
+            timestampMs: timeMs + epochOffsetMs,
+            chroma: CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1)?.assumingMemoryBound(to: UInt8.self),
+            chromaBytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1))
         if let stroke = stroke {
             notifyListeners("strokeDetected", data: [
                 "samples": stroke.map { $0.dictionary },

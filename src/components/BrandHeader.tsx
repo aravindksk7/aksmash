@@ -41,7 +41,7 @@ export function BrandHeader({
   ];
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#090D16]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#090D16]/95 pt-[env(safe-area-inset-top)] backdrop-blur-md phone-landscape:static">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
         <button
           type="button"

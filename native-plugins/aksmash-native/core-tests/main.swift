@@ -39,9 +39,20 @@ let scene: [UInt8] = {
     return px
 }()
 
+/// Conditions a hall adds to the ideal picture.
+var gain = 1.0  // under-exposure
+var grain = 0.0  // sensor noise, as a uniform +/- spread
+var size = 1.0  // ball nearer to the camera than the table
+var sleeve: ((Double) -> (x: Double, y: Double))?  // a bright, long shape moving at the same time
+var clock = 0.0
+
 func frame(ball: (x: Double, y: Double)?, spinAxis: V3 = (0, 0, -1), angle: Double = 0, dots: Bool = true) -> [UInt8] {
+    let R = R * size
     var px = scene
-    guard let b = ball else { return px }
+    if let at = sleeve?(clock) {
+        for y in max(0, Int(at.y) - 60)..<min(H, Int(at.y) + 60) { for x in max(0, Int(at.x) - 20)..<min(W, Int(at.x) + 20) { px[y * W + x] = 225 } }
+    }
+    guard let b = ball, b.x > 0 else { return exposed(px) }
     let visible = dots ? pattern.map { rotate($0, spinAxis, angle) }.filter { $0.2 > 0.22 } : []
     for y in max(0, Int(b.y - R) - 1)...min(H - 1, Int(b.y + R) + 1) {
         for x in max(0, Int(b.x - R) - 1)...min(W - 1, Int(b.x + R) + 1) {
@@ -49,11 +60,20 @@ func frame(ball: (x: Double, y: Double)?, spinAxis: V3 = (0, 0, -1), angle: Doub
             if d2 > 1 { continue }
             noise = noise &* 1664525 &+ 1013904223
             var v = 205 + 40 * (1 - d2).squareRoot() + Double((noise >> 16) % 9) - 4
-            for q in visible where hypot(dx - q.0 * R, dy + q.1 * R) <= 2.6 * (0.72 + 0.28 * q.2) { v = 25 }
+            for q in visible where hypot(dx - q.0 * R, dy + q.1 * R) <= 2.6 * size * (0.72 + 0.28 * q.2) { v = 25 }
             px[y * W + x] = UInt8(max(0, min(255, v)))
         }
     }
-    return px
+    return exposed(px)
+}
+
+func exposed(_ px: [UInt8]) -> [UInt8] {
+    if gain == 1 && grain == 0 { return px }
+    return px.map { v in
+        noise = noise &* 1664525 &+ 1013904223
+        let n = (Double((noise >> 16) % 1000) / 500 - 1) * grain
+        return UInt8(max(0, min(255, Double(v) * gain + n)))
+    }
 }
 
 func feed(_ t: BallTracker, _ px: [UInt8], _ i: Int) -> [BallSample]? {
@@ -66,7 +86,7 @@ func makeTracker(dots: Bool = true) -> BallTracker {
     let t = BallTracker()
     t.calibration = calibration
     t.tracksDots = dots
-    for i in 0..<10 { _ = feed(t, scene, i) }
+    for i in 0..<10 { _ = feed(t, frame(ball: nil), i) }
     return t
 }
 
@@ -76,7 +96,8 @@ func fly(_ t: BallTracker, from i0: Int = 10, frames: Int, dots: Bool = true, sp
     var out: [[BallSample]] = []
     for f in 0..<(frames + 8) {
         let s = Double(f) / 240
-        let px = f < frames ? frame(ball: path(s), spinAxis: spinAxis, angle: 2 * .pi * rps * s, dots: dots) : scene
+        clock = s
+        let px = f < frames ? frame(ball: path(s), spinAxis: spinAxis, angle: 2 * .pi * rps * s, dots: dots) : frame(ball: nil)
         if let stroke = feed(t, px, i0 + f) { out.append(stroke) }
     }
     return out
@@ -118,6 +139,38 @@ let plain = fly(makeTracker(dots: false), frames: 16, dots: false) { (500 + 20 *
 check(plain.count == 1 && plain[0].allSatisfy { $0.dots.isEmpty }, "tracks plain balls for speed only")
 let crossing = fly(makeTracker(), frames: 16) { (100 + 20 * $0 * ppm, 480) }
 check(crossing.count == 1, "picks up a ball leaving a bright player (got \(crossing.count))")
+
+print("real halls")
+let straight = { (s: Double) in (x: 500 + 15 * s * ppm, y: 480.0) }
+gain = 0.4; grain = 10
+let dim = fly(makeTracker(), frames: 16, rps: 50, path: straight)
+check(dim.count == 1 && dim[0].count >= 14, "tracks a ball in a dim, grainy picture (got \(dim.map { $0.count }))")
+check(fly(makeTracker(), frames: 60) { _ in (-500, -500) }.isEmpty, "grain alone is not a ball")
+gain = 1; grain = 0; size = 2.5
+let near = fly(makeTracker(), frames: 16, rps: 50) { (300 + 15 * $0 * ppm * 2.5, 480) }
+check(near.count == 1 && near[0].count >= 14, "tracks a ball nearer than the table (got \(near.map { $0.count }))")
+check(near.first?.allSatisfy { abs($0.radiusPx / (R * 2.5) - 1) < 0.06 } ?? false, "measures its true size")
+size = 1
+sleeve = { (x: 1500 - 3 * $0 * ppm, y: 420) }
+let shared = fly(makeTracker(), frames: 16, rps: 50, path: straight)
+check(shared.count == 1 && shared[0].count >= 14, "follows the ball while a sleeve moves (got \(shared.map { $0.count }))")
+check(fly(makeTracker(), frames: 40) { _ in (-500, -500) }.isEmpty, "a moving sleeve is not a ball")
+sleeve = nil
+let skin = [UInt8](repeating: 0, count: W * H / 2).enumerated().map { $0.offset % 2 == 0 ? UInt8(105) : UInt8(155) }
+let white = [UInt8](repeating: 128, count: W * H / 2)
+func flyTinted(_ chroma: [UInt8]) -> Int {
+    size = 2.5
+    defer { size = 1 }
+    let t = makeTracker()
+    return (0..<24).filter { f in
+        let px = f < 16 ? frame(ball: (300 + 8 * Double(f) / 240 * ppm * 2.5, 480), dots: false) : frame(ball: nil)
+        return px.withUnsafeBufferPointer { l in chroma.withUnsafeBufferPointer { c in
+            t.process(luma: l.baseAddress!, width: W, height: H, bytesPerRow: W, timestampMs: Double(10 + f) * 1000 / 240,
+                      chroma: c.baseAddress!, chromaBytesPerRow: W) != nil } }
+    }.count
+}
+check(flyTinted(skin) == 0, "a round, skin-coloured fist is not a ball")
+check(flyTinted(white) == 1, "the same shape in white is")
 
 print("performance")
 let t = makeTracker()

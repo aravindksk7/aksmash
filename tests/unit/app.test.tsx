@@ -46,6 +46,7 @@ vi.mock('../../src/native/aksmashBridge', () => ({
     onCaptureState: device.listen('captureState'),
     onPreviewFrame: device.listen('preview'),
     onSensorStatus: device.listen('sensorStatus'),
+    onCaptureStats: device.listen('captureStats'),
   },
 }));
 
@@ -201,5 +202,30 @@ describe('App on a device', () => {
     expect(screen.getByText('Camera interrupted.')).toBeTruthy();
     await problem('captureState', [{ state: 'running' }]);
     expect(screen.queryByText('Camera interrupted.')).toBeNull();
+  });
+
+  it('shows tracking and sends the shot by itself when a ball passes, with no button pressed', async () => {
+    render(<App />);
+    open('camera');
+    await emit.state('connected');
+    await emit.command('START_CAPTURE');
+    expect(screen.getByTestId('live-status').textContent).toBe('Watching for the ball');
+    device.sent.length = device.statuses.length = 0;
+
+    await emit.stroke(stroke);
+    expect(screen.getByTestId('live-status').textContent).toBe('Ball tracked');
+    expect(screen.getByTestId('live-result').textContent).toBe('75.6 km/h · 60.0 rps');
+    expect(device.sent).toHaveLength(1);
+    expect(device.statuses).toContainEqual(expect.objectContaining({ trackingState: 'tracking' }));
+  });
+
+  it('says why something it tracked was not a shot', async () => {
+    render(<App />);
+    open('camera');
+    await emit.command('START_CAPTURE');
+    device.sent.length = 0;
+    await emit.stroke({ ...stroke, samples: idealSamples({ rps: 0, axis: [0, 0, -1], fps: 240, speedMs: 1 }) });
+    expect(screen.getByTestId('live-result').textContent).toContain('not at a ball');
+    expect(device.sent).toHaveLength(0);
   });
 });
