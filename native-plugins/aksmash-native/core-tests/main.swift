@@ -139,6 +139,10 @@ let plain = fly(makeTracker(dots: false), frames: 16, dots: false) { (500 + 20 *
 check(plain.count == 1 && plain[0].allSatisfy { $0.dots.isEmpty }, "tracks plain balls for speed only")
 let crossing = fly(makeTracker(), frames: 16) { (100 + 20 * $0 * ppm, 480) }
 check(crossing.count == 1, "picks up a ball leaving a bright player (got \(crossing.count))")
+// A person or clutter crossing the picture shows no round markings. In dotted mode that is the tell
+// that it is not the ball, so a flight the dot finder never sees dots on is dropped, not called out.
+let dotless = fly(makeTracker(dots: true), frames: 16, dots: false) { (500 + 20 * $0 * ppm, 480) }
+check(dotless.isEmpty, "a moving shape with no dots is not the ball in dotted mode (got \(dotless.count))")
 
 print("real halls")
 let straight = { (s: Double) in (x: 500 + 15 * s * ppm, y: 480.0) }
@@ -161,7 +165,8 @@ let white = [UInt8](repeating: 128, count: W * H / 2)
 func flyTinted(_ chroma: [UInt8]) -> Int {
     size = 2.5
     defer { size = 1 }
-    let t = makeTracker()
+    // Plain-ball mode: colour is the only tell, since there are no dots to judge by.
+    let t = makeTracker(dots: false)
     return (0..<24).filter { f in
         let px = f < 16 ? frame(ball: (300 + 8 * Double(f) / 240 * ppm * 2.5, 480), dots: false) : frame(ball: nil)
         return px.withUnsafeBufferPointer { l in chroma.withUnsafeBufferPointer { c in

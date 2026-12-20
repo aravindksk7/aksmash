@@ -504,6 +504,15 @@ public final class BallTracker {
     }
 
     private func flight(_ track: Track) -> [BallSample]? {
-        return !track.reported && track.samples.count >= (track.samples[0].radiusPx >= closeUpRadius ? closeUpSamples : minSamples) && track.isMoving ? track.samples : nil
+        guard !track.reported, track.isMoving,
+              track.samples.count >= (track.samples[0].radiusPx >= closeUpRadius ? closeUpSamples : minSamples) else { return nil }
+        // A person or other clutter crossing the picture shows no round markings. When dots are being
+        // tracked, a flight the dot finder never saw dots on is not the ball, so it is dropped rather than
+        // called out. (A plain-ball session tracks for speed only and has no dots to judge by.)
+        if tracksDots {
+            let dots = track.samples.map { $0.dots.count }.sorted()
+            guard dots[dots.count / 2] >= 1 else { return nil }
+        }
+        return track.samples
     }
 }
