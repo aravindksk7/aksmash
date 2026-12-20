@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/vitest.mjs run",
     "test:watch": "node scripts/vitest.mjs",
+    "emulate": "node scripts/emulate.mjs",
     "ios:get": "node scripts/get-ipa.mjs",
     "test:swift": "bash scripts/test-swift-core.sh",
     "test:e2e": "playwright test",

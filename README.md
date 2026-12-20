@@ -24,6 +24,7 @@ Figures below come from synthetic frames at full-table 1080p framing. Nothing ha
 npm install
 npm run typecheck      # TypeScript strict check
 npm test               # Parallel Vitest unit tests
+npm run emulate        # App as an emulated iPhone and iPad side by side; camera and Bluetooth are stand-ins
 npm run test:swift     # Swift capture core, in Docker unless swiftc is installed; refreshes tests/fixtures/swift-strokes.json
 npm run build          # Production Vite build
 npx cap sync ios       # Sync web bundle + aksmash-native plugin to ios/
