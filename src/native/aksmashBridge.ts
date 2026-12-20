@@ -1,15 +1,21 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   AKSMASH_SERVICE_UUID,
+  bytesToHex,
   decodeCommand,
+  decodeSensorStatus,
   decodeShotPacket,
   encodeCommand,
+  encodeSensorStatus,
   encodeShotPacket,
+  hexToBytes,
 } from '../core/bleCodec';
 import type {
+  BallMarkingsMode,
   BleConnectionState,
   CalibrationProfile,
   CameraCapabilities,
+  NativeStroke,
   RemoteCommand,
   SensorStatus,
   ShotTelemetry,
@@ -22,52 +28,53 @@ export type DiscoveredBleDevice = {
   serviceUuid: string;
 };
 
+export type CaptureSettings = {
+  shutterDenominator: number;
+  calibration: CalibrationProfile;
+  ballMarkingsMode: BallMarkingsMode;
+};
+
+/** `tracking: false` only streams preview pictures, for placing the calibration markers. */
+export type CaptureOptions = CaptureSettings & { fps: number; tracking: boolean };
+
+export type CaptureState = { state: 'running' | 'interrupted' | 'error'; message?: string };
+
+type Subscription = Promise<{ remove: () => Promise<void> }>;
+
 interface NativeAKSmashCameraPlugin {
   getCapabilities(): Promise<CameraCapabilities>;
-  startCapture(options: {
-    fps: number;
-    shutterDenominator: number;
-    calibration: CalibrationProfile;
-    ballMarkingsMode: 'spinsight-dotted' | 'standard-plain';
-  }): Promise<{ started: boolean; actualFps: number }>;
+  startCapture(options: CaptureOptions): Promise<{ started: boolean; actualFps: number }>;
   stopCapture(): Promise<{ stopped: boolean }>;
-  setCalibration(options: { calibration: CalibrationProfile }): Promise<void>;
-  setShutterSpeed(options: { shutterDenominator: number }): Promise<void>;
-  addListener(
-    eventName: 'shotDetected',
-    listenerFunc: (shot: ShotTelemetry) => void
-  ): Promise<{ remove: () => Promise<void> }>;
+  updateSettings(options: CaptureSettings): Promise<void>;
+  addListener(eventName: 'strokeDetected', listenerFunc: (stroke: NativeStroke) => void): Subscription;
+  addListener(eventName: 'captureState', listenerFunc: (state: CaptureState) => void): Subscription;
+  addListener(eventName: 'previewFrame', listenerFunc: (frame: { jpegBase64: string }) => void): Subscription;
   addListener(
     eventName: 'sensorStatus',
-    listenerFunc: (status: SensorStatus) => void
-  ): Promise<{ remove: () => Promise<void> }>;
+    listenerFunc: (status: { trackingState: 'searching' | 'tracking' }) => void
+  ): Subscription;
 }
 
+/** The plugin only moves bytes; packets are encoded, checked and decoded here by bleCodec. */
 interface NativeAKSmashBluetoothPlugin {
   startAdvertising(options: { localName: string }): Promise<{ advertising: boolean }>;
   stopAdvertising(): Promise<void>;
   startScanning(): Promise<{ scanning: boolean }>;
   stopScanning(): Promise<void>;
-  connect(options: { deviceId: string }): Promise<{ connected: boolean }>;
+  connect(options: { deviceId: string }): Promise<void>;
   disconnect(): Promise<void>;
   broadcastShot(options: { packetHex: string }): Promise<{ sent: boolean }>;
-  sendCommand(options: { commandHex: string }): Promise<{ sent: boolean }>;
+  broadcastStatus(options: { packetHex: string }): Promise<{ sent: boolean }>;
+  sendCommand(options: { packetHex: string }): Promise<{ sent: boolean }>;
   addListener(
     eventName: 'stateChange',
-    listenerFunc: (data: { state: BleConnectionState; peerName?: string }) => void
-  ): Promise<{ remove: () => Promise<void> }>;
+    listenerFunc: (data: { state: BleConnectionState; peerName?: string; message?: string }) => void
+  ): Subscription;
+  addListener(eventName: 'deviceFound', listenerFunc: (device: DiscoveredBleDevice) => void): Subscription;
   addListener(
-    eventName: 'deviceFound',
-    listenerFunc: (device: DiscoveredBleDevice) => void
-  ): Promise<{ remove: () => Promise<void> }>;
-  addListener(
-    eventName: 'shotReceived',
-    listenerFunc: (shot: ShotTelemetry) => void
-  ): Promise<{ remove: () => Promise<void> }>;
-  addListener(
-    eventName: 'commandReceived',
-    listenerFunc: (data: { command: RemoteCommand }) => void
-  ): Promise<{ remove: () => Promise<void> }>;
+    eventName: 'shotReceived' | 'statusReceived' | 'commandReceived',
+    listenerFunc: (data: { packetHex: string }) => void
+  ): Subscription;
 }
 
 const NativeCamera = registerPlugin<NativeAKSmashCameraPlugin>('AKSmashCamera');
@@ -87,6 +94,8 @@ export function getDefaultCameraCapabilities(): CameraCapabilities {
   };
 }
 
+type StateListener = (state: BleConnectionState, peerName?: string, message?: string) => void;
+
 export type BleTransport = {
   isNative: boolean;
   startAdvertising(localName?: string): Promise<void>;
@@ -95,11 +104,14 @@ export type BleTransport = {
   stopScanning(): Promise<void>;
   connect(deviceId: string): Promise<void>;
   disconnect(): Promise<void>;
-  broadcastShot(shot: ShotTelemetry): Promise<void>;
-  sendCommand(command: RemoteCommand): Promise<void>;
-  onStateChange(cb: (state: BleConnectionState, peerName?: string) => void): () => void;
+  /** These resolve to whether a connected peer was there to receive the packet. */
+  broadcastShot(shot: ShotTelemetry): Promise<boolean>;
+  broadcastStatus(status: SensorStatus): Promise<boolean>;
+  sendCommand(command: RemoteCommand): Promise<boolean>;
+  onStateChange(cb: StateListener): () => void;
   onDeviceFound(cb: (device: DiscoveredBleDevice) => void): () => void;
   onShotReceived(cb: (shot: ShotTelemetry, rawPacket: Uint8Array) => void): () => void;
+  onStatusReceived(cb: (status: SensorStatus) => void): () => void;
   onCommandReceived(cb: (command: RemoteCommand) => void): () => void;
   onError(cb: (message: string) => void): () => void;
   dispose(): void;
@@ -112,6 +124,7 @@ type WireMessage =
   | { type: 'ble-connect-ack'; deviceId: string; name: string }
   | { type: 'ble-disconnect' }
   | { type: 'ble-shot'; payload: number[]; id?: string; timestampMs?: number }
+  | { type: 'ble-status'; payload: number[] }
   | { type: 'ble-cmd'; payload: number[] };
 
 export function createWebBleTransport(options?: {
@@ -127,13 +140,16 @@ export function createWebBleTransport(options?: {
   let localAdvertisedName: string | null = null;
   const localDeviceId = 'aksmash-web-cam';
 
-  const stateListeners = new Set<(state: BleConnectionState, peerName?: string) => void>();
+  const stateListeners = new Set<StateListener>();
   const deviceListeners = new Set<(device: DiscoveredBleDevice) => void>();
   const shotListeners = new Set<(shot: ShotTelemetry, rawPacket: Uint8Array) => void>();
+  const statusListeners = new Set<(status: SensorStatus) => void>();
   const cmdListeners = new Set<(command: RemoteCommand) => void>();
   const errorListeners = new Set<(message: string) => void>();
 
+  let connected = false;
   const emitState = (state: BleConnectionState, peerName?: string) => {
+    connected = state === 'connected';
     for (const cb of stateListeners) cb(state, peerName);
   };
   const emitError = (msg: string) => {
@@ -186,6 +202,15 @@ export function createWebBleTransport(options?: {
           const bytes = new Uint8Array(msg.payload);
           const decoded = decodeShotPacket(bytes, msg.id, msg.timestampMs);
           for (const cb of shotListeners) cb(decoded, bytes);
+        } catch (err) {
+          emitError(err instanceof Error ? err.message : String(err));
+        }
+        break;
+      }
+      case 'ble-status': {
+        try {
+          const status = decodeSensorStatus(new Uint8Array(msg.payload));
+          for (const cb of statusListeners) cb(status);
         } catch (err) {
           emitError(err instanceof Error ? err.message : String(err));
         }
@@ -247,6 +272,14 @@ export function createWebBleTransport(options?: {
         id: shot.id,
         timestampMs: shot.timestampMs,
       } satisfies WireMessage);
+      return connected;
+    },
+    async broadcastStatus(status: SensorStatus) {
+      channel?.postMessage({
+        type: 'ble-status',
+        payload: Array.from(encodeSensorStatus(status)),
+      } satisfies WireMessage);
+      return connected;
     },
     async sendCommand(command: RemoteCommand) {
       const bytes = encodeCommand(command);
@@ -254,6 +287,7 @@ export function createWebBleTransport(options?: {
         type: 'ble-cmd',
         payload: Array.from(bytes),
       } satisfies WireMessage);
+      return connected;
     },
     onStateChange(cb) {
       stateListeners.add(cb);
@@ -266,6 +300,10 @@ export function createWebBleTransport(options?: {
     onShotReceived(cb) {
       shotListeners.add(cb);
       return () => shotListeners.delete(cb);
+    },
+    onStatusReceived(cb) {
+      statusListeners.add(cb);
+      return () => statusListeners.delete(cb);
     },
     onCommandReceived(cb) {
       cmdListeners.add(cb);
@@ -281,6 +319,7 @@ export function createWebBleTransport(options?: {
       stateListeners.clear();
       deviceListeners.clear();
       shotListeners.clear();
+      statusListeners.clear();
       cmdListeners.clear();
       errorListeners.clear();
     },
@@ -292,16 +331,17 @@ export function createBleTransport(): BleTransport {
     return createWebBleTransport();
   }
 
-  const stateListeners = new Set<(state: BleConnectionState, peerName?: string) => void>();
+  const stateListeners = new Set<StateListener>();
   const deviceListeners = new Set<(device: DiscoveredBleDevice) => void>();
   const shotListeners = new Set<(shot: ShotTelemetry, rawPacket: Uint8Array) => void>();
+  const statusListeners = new Set<(status: SensorStatus) => void>();
   const cmdListeners = new Set<(command: RemoteCommand) => void>();
   const errorListeners = new Set<(message: string) => void>();
   const handles: Array<Promise<{ remove: () => Promise<void> }>> = [];
 
   handles.push(
-    NativeBluetooth.addListener('stateChange', ({ state, peerName }) => {
-      for (const cb of stateListeners) cb(state, peerName);
+    NativeBluetooth.addListener('stateChange', ({ state, peerName, message }) => {
+      for (const cb of stateListeners) cb(state, peerName, message);
     })
   );
   handles.push(
@@ -309,17 +349,33 @@ export function createBleTransport(): BleTransport {
       for (const cb of deviceListeners) cb(device);
     })
   );
-  handles.push(
-    NativeBluetooth.addListener('shotReceived', (shot) => {
-      const raw = encodeShotPacket(shot);
-      for (const cb of shotListeners) cb(shot, raw);
-    })
-  );
-  handles.push(
-    NativeBluetooth.addListener('commandReceived', ({ command }) => {
-      for (const cb of cmdListeners) cb(command);
-    })
-  );
+
+  const onPacket = (
+    event: 'shotReceived' | 'statusReceived' | 'commandReceived',
+    handle: (bytes: Uint8Array) => void
+  ) => {
+    handles.push(
+      NativeBluetooth.addListener(event, ({ packetHex }) => {
+        try {
+          handle(hexToBytes(packetHex));
+        } catch (err) {
+          for (const cb of errorListeners) cb(err instanceof Error ? err.message : String(err));
+        }
+      })
+    );
+  };
+  onPacket('shotReceived', (bytes) => {
+    const shot = decodeShotPacket(bytes);
+    for (const cb of shotListeners) cb(shot, bytes);
+  });
+  onPacket('statusReceived', (bytes) => {
+    const status = decodeSensorStatus(bytes);
+    for (const cb of statusListeners) cb(status);
+  });
+  onPacket('commandReceived', (bytes) => {
+    const command = decodeCommand(bytes);
+    for (const cb of cmdListeners) cb(command);
+  });
 
   return {
     isNative: true,
@@ -342,16 +398,13 @@ export function createBleTransport(): BleTransport {
       await NativeBluetooth.disconnect();
     },
     async broadcastShot(shot: ShotTelemetry) {
-      const hex = Array.from(encodeShotPacket(shot))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-      await NativeBluetooth.broadcastShot({ packetHex: hex });
+      return (await NativeBluetooth.broadcastShot({ packetHex: bytesToHex(encodeShotPacket(shot)) })).sent;
+    },
+    async broadcastStatus(status: SensorStatus) {
+      return (await NativeBluetooth.broadcastStatus({ packetHex: bytesToHex(encodeSensorStatus(status)) })).sent;
     },
     async sendCommand(command: RemoteCommand) {
-      const hex = Array.from(encodeCommand(command))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-      await NativeBluetooth.sendCommand({ commandHex: hex });
+      return (await NativeBluetooth.sendCommand({ packetHex: bytesToHex(encodeCommand(command)) })).sent;
     },
     onStateChange(cb) {
       stateListeners.add(cb);
@@ -364,6 +417,10 @@ export function createBleTransport(): BleTransport {
     onShotReceived(cb) {
       shotListeners.add(cb);
       return () => shotListeners.delete(cb);
+    },
+    onStatusReceived(cb) {
+      statusListeners.add(cb);
+      return () => statusListeners.delete(cb);
     },
     onCommandReceived(cb) {
       cmdListeners.add(cb);
@@ -380,9 +437,19 @@ export function createBleTransport(): BleTransport {
       stateListeners.clear();
       deviceListeners.clear();
       shotListeners.clear();
+      statusListeners.clear();
       cmdListeners.clear();
       errorListeners.clear();
     },
+  };
+}
+
+/** Subscribes on iOS and does nothing in the browser, where these events never fire. */
+function nativeOnly(subscribe: () => Subscription): () => void {
+  if (!isNativeIos()) return () => {};
+  const sub = subscribe();
+  return () => {
+    void sub.then((s) => s.remove());
   };
 }
 
@@ -391,12 +458,7 @@ export const AKSmashCameraService = {
     if (!isNativeIos()) return getDefaultCameraCapabilities();
     return NativeCamera.getCapabilities();
   },
-  async startCapture(options: {
-    fps: number;
-    shutterDenominator: number;
-    calibration: CalibrationProfile;
-    ballMarkingsMode: 'spinsight-dotted' | 'standard-plain';
-  }): Promise<{ started: boolean; actualFps: number }> {
+  async startCapture(options: CaptureOptions): Promise<{ started: boolean; actualFps: number }> {
     if (!isNativeIos()) return { started: true, actualFps: options.fps };
     return NativeCamera.startCapture(options);
   },
@@ -404,26 +466,16 @@ export const AKSmashCameraService = {
     if (!isNativeIos()) return;
     await NativeCamera.stopCapture();
   },
-  async setCalibration(calibration: CalibrationProfile): Promise<void> {
+  async updateSettings(settings: CaptureSettings): Promise<void> {
     if (!isNativeIos()) return;
-    await NativeCamera.setCalibration({ calibration });
+    await NativeCamera.updateSettings(settings);
   },
-  async setShutterSpeed(shutterDenominator: number): Promise<void> {
-    if (!isNativeIos()) return;
-    await NativeCamera.setShutterSpeed({ shutterDenominator });
-  },
-  onShotDetected(cb: (shot: ShotTelemetry) => void): () => void {
-    if (!isNativeIos()) return () => {};
-    const p = NativeCamera.addListener('shotDetected', cb);
-    return () => {
-      void p.then((sub) => sub.remove());
-    };
-  },
-  onSensorStatus(cb: (status: SensorStatus) => void): () => void {
-    if (!isNativeIos()) return () => {};
-    const p = NativeCamera.addListener('sensorStatus', cb);
-    return () => {
-      void p.then((sub) => sub.remove());
-    };
-  },
+  onStroke: (cb: (stroke: NativeStroke) => void) =>
+    nativeOnly(() => NativeCamera.addListener('strokeDetected', cb)),
+  onCaptureState: (cb: (state: CaptureState) => void) =>
+    nativeOnly(() => NativeCamera.addListener('captureState', cb)),
+  onPreviewFrame: (cb: (jpegBase64: string) => void) =>
+    nativeOnly(() => NativeCamera.addListener('previewFrame', (f) => cb(f.jpegBase64))),
+  onSensorStatus: (cb: (status: { trackingState: 'searching' | 'tracking' }) => void) =>
+    nativeOnly(() => NativeCamera.addListener('sensorStatus', cb)),
 };

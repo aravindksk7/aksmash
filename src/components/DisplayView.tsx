@@ -18,16 +18,19 @@ import {
   evaluateDrillTarget,
   exportSessionCsv,
   exportSessionJson,
+  hasSpinReading,
 } from '../core/sessionStore';
 import { generateSimulatedShot, type ShotPreset } from '../core/ballSimulator';
 import type {
   BleConnectionState,
   DrillTarget,
   RemoteCommand,
+  SensorStatus,
   ShotTelemetry,
   SpeedUnit,
   SpinType,
 } from '../core/types';
+import { exportTextFile } from '../native/exportFile';
 import type { DiscoveredBleDevice } from '../native/aksmashBridge';
 import { SpinAxisDial } from './SpinAxisDial';
 
@@ -39,6 +42,7 @@ type DisplayViewProps = {
   discoveredDevices: DiscoveredBleDevice[];
   peerName: string | null;
   bleErrors: number;
+  cameraStatus: SensorStatus | null;
   voiceEnabled: boolean;
   onToggleVoice: () => void;
   onScan: () => void;
@@ -52,17 +56,7 @@ type DisplayViewProps = {
   streak: number;
 };
 
-function triggerDownload(filename: string, content: string, mime: string) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
+const HISTORY_ROWS = 100;
 
 export function DisplayView({
   shots,
@@ -72,6 +66,7 @@ export function DisplayView({
   discoveredDevices,
   peerName,
   bleErrors,
+  cameraStatus,
   voiceEnabled,
   onToggleVoice,
   onScan,
@@ -101,17 +96,24 @@ export function DisplayView({
   const maxSpeed = speedUnit === 'kmh' ? stats.maxSpeedKmh : stats.maxSpeedKmh * 0.621371192;
   const unitLabel = speedUnit === 'kmh' ? 'km/h' : 'mph';
 
-  const handleExportCsv = () => {
-    const csv = exportSessionCsv(shots);
-    triggerDownload(`aksmash-session-${Date.now()}.csv`, csv, 'text/csv;charset=utf-8');
-    setExportNote(`Exported ${shots.length} shots to CSV`);
+  const exportSession = async (kind: 'csv' | 'json') => {
+    const content = kind === 'csv' ? exportSessionCsv(shots) : exportSessionJson(shots);
+    const mime = kind === 'csv' ? 'text/csv;charset=utf-8' : 'application/json';
+    try {
+      const done = await exportTextFile(`aksmash-session-${Date.now()}.${kind}`, content, mime);
+      setExportNote(done ? `Exported ${shots.length} shots to ${kind.toUpperCase()}` : 'Export cancelled');
+    } catch (err) {
+      setExportNote(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
-  const handleExportJson = () => {
-    const json = exportSessionJson(shots);
-    triggerDownload(`aksmash-session-${Date.now()}.json`, json, 'application/json');
-    setExportNote(`Exported ${shots.length} shots to JSON`);
+  const handleReset = () => {
+    if (shots.length > 0 && !window.confirm(`Delete all ${shots.length} shots on both devices?`)) return;
+    onSendCommand('RESET_SESSION');
+    onClearSession();
   };
+
+  const spinKnown = latestShot !== null && hasSpinReading(latestShot);
 
   const quickPresets: Array<{ id: ShotPreset; label: string }> = [
     { id: 'topspin-loop', label: 'Topspin Loop' },
@@ -125,7 +127,7 @@ export function DisplayView({
       {/* Top BLE & Remote Control Bar */}
       <section className="arena-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          {bleState !== 'connected' ? (
+          {bleState !== 'connected' && bleState !== 'connecting' ? (
             <button
               type="button"
               onClick={onScan}
@@ -143,7 +145,7 @@ export function DisplayView({
               className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-600 bg-slate-800 px-4 text-sm font-semibold text-slate-200 transition hover:bg-slate-700"
             >
               <BluetoothOff className="h-4 w-4 text-red-400" aria-hidden="true" />
-              Disconnect {peerName ?? 'AKSmash-Cam'}
+              {bleState === 'connecting' ? 'Cancel Connecting' : `Disconnect ${peerName ?? 'AKSmash-Cam'}`}
             </button>
           )}
 
@@ -159,6 +161,25 @@ export function DisplayView({
                 Connect {dev.name} ({dev.rssi} dBm)
               </button>
             ))}
+
+          {cameraStatus && (
+            <span
+              data-testid="camera-status"
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                cameraStatus.trackingState === 'error'
+                  ? 'bg-red-500/15 text-red-300'
+                  : cameraStatus.capturing
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-slate-800 text-slate-300'
+              }`}
+            >
+              {cameraStatus.trackingState === 'error'
+                ? 'Camera error: check the iPhone'
+                : cameraStatus.capturing
+                  ? `Camera on · ${cameraStatus.actualFps} fps`
+                  : 'Camera off'}
+            </span>
+          )}
 
           {bleErrors > 0 && (
             <span className="rounded-lg bg-red-500/15 px-2.5 py-1 text-xs font-semibold text-red-300">
@@ -188,10 +209,7 @@ export function DisplayView({
           </button>
           <button
             type="button"
-            onClick={() => {
-              onSendCommand('RESET_SESSION');
-              onClearSession();
-            }}
+            onClick={handleReset}
             data-testid="reset-session-btn"
             className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase tracking-wider text-red-300 transition hover:bg-slate-700"
           >
@@ -236,10 +254,12 @@ export function DisplayView({
         <article className="arena-card arena-glow-cyan flex flex-col justify-between rounded-3xl p-6" data-testid="hero-spin-card">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-400">Spin Rate</span>
-            <span className="text-xs font-semibold uppercase text-slate-400">rps</span>
+            <span className="text-xs font-semibold uppercase text-slate-400">
+              {spinKnown && latestShot.confidence <= 0.5 ? 'rps · uncertain' : 'rps'}
+            </span>
           </div>
           <div className="font-display tabular-nums my-2 text-7xl font-bold leading-none text-white sm:text-8xl" data-testid="hero-spin-value">
-            {latestShot ? latestShot.spinRps.toFixed(1) : '--'}
+            {spinKnown ? latestShot.spinRps.toFixed(1) : '--'}
           </div>
           <div className="flex items-center justify-between border-t border-slate-800 pt-3 text-xs text-slate-400 tabular-nums">
             <span>Avg: <strong className="text-slate-200">{stats.count ? stats.avgSpinRps.toFixed(1) : '--'}</strong></span>
@@ -408,7 +428,7 @@ export function DisplayView({
             <button
               type="button"
               disabled={shots.length === 0}
-              onClick={handleExportCsv}
+              onClick={() => void exportSession('csv')}
               data-testid="export-csv-btn"
               className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -418,7 +438,7 @@ export function DisplayView({
             <button
               type="button"
               disabled={shots.length === 0}
-              onClick={handleExportJson}
+              onClick={() => void exportSession('json')}
               data-testid="export-json-btn"
               className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 text-xs font-bold uppercase text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -449,15 +469,21 @@ export function DisplayView({
                   </td>
                 </tr>
               ) : (
-                shots.map((shot, idx) => (
+                shots.slice(0, HISTORY_ROWS).map((shot, idx) => (
                   <tr key={shot.id} className={idx === 0 ? 'bg-slate-800/40' : ''}>
                     <td className="py-2 pr-3 text-slate-400">{shots.length - idx}</td>
                     <td className="py-2 pr-3 font-bold text-white">
                       {(speedUnit === 'kmh' ? shot.speedKmh : shot.speedMph).toFixed(1)}
                     </td>
-                    <td className="py-2 pr-3 font-bold text-cyan-300">{shot.spinRps.toFixed(1)}</td>
+                    <td className="py-2 pr-3 font-bold text-cyan-300">{hasSpinReading(shot) ? shot.spinRps.toFixed(1) : '--'}</td>
                     <td className="py-2 pr-3 capitalize text-slate-200">
-                      {shot.spinType} <span className="text-slate-400">({shot.spinAxisDeg.toFixed(0)}°)</span>
+                      {hasSpinReading(shot) ? (
+                        <>
+                          {shot.spinType} <span className="text-slate-400">({shot.spinAxisDeg.toFixed(0)}°)</span>
+                        </>
+                      ) : (
+                        'Not measured'
+                      )}
                     </td>
                     <td className="py-2 pr-3 font-bold text-amber-300">{shot.powerScore.toFixed(1)}</td>
                     <td className="py-2 pr-3 text-slate-300">{shot.netClearanceCm.toFixed(1)} cm</td>
@@ -467,6 +493,11 @@ export function DisplayView({
               )}
             </tbody>
           </table>
+          {shots.length > HISTORY_ROWS && (
+            <p className="pt-2 text-xs text-slate-400">
+              Showing the latest {HISTORY_ROWS}. Statistics and exports include all {shots.length}.
+            </p>
+          )}
         </div>
       </section>
     </main>

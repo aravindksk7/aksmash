@@ -47,7 +47,13 @@ test.describe('AKSmash 2-Device Live BLE Sync (AKS-11)', () => {
     expect(dispSpeed).toBeGreaterThan(50);
     expect(dispSpin).toBeGreaterThan(70);
 
-    // 4. Display sends remote RESET_SESSION command back to Camera
+    // 4. Display starts the camera remotely and sees it running
+    await pageDisplay.getByTestId('remote-start-btn').click();
+    await expect(pageCamera.getByTestId('stop-capture-btn')).toBeVisible();
+    await expect(pageDisplay.getByTestId('camera-status')).toContainText('Camera on');
+
+    // 5. Display sends remote RESET_SESSION command back to Camera
+    pageDisplay.on('dialog', (d) => void d.accept());
     await pageDisplay.getByTestId('reset-session-btn').click();
     await expect(pageDisplay.getByTestId('hero-speed-value')).toHaveText('--');
     await expect(pageCamera.getByTestId('camera-sent-count')).toContainText('Packets sent: 0');

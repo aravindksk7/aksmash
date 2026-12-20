@@ -9,3 +9,6 @@ playwright-report/
 *.log
 ios/App/Pods/
 ios/App/build/
+
+# Local tool state
+.serena/

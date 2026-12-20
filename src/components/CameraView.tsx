@@ -8,76 +8,98 @@ import {
   Square,
   TriangleAlert,
 } from 'lucide-react';
-import { computeCalibration, ITTF_TABLE_LENGTH_M } from '../core/calibration';
+import { ITTF_TABLE_LENGTH_M } from '../core/calibration';
+import { CALIBRATION_FRAME, type CameraConfig } from '../core/cameraConfig';
 import { generateSimulatedShot, type ShotPreset } from '../core/ballSimulator';
 import type {
+  BallMarkingsMode,
   BleConnectionState,
   CalibrationProfile,
   Point2D,
   ShotTelemetry,
 } from '../core/types';
 
+export type CameraMode = 'off' | 'preview' | 'capturing';
+
 type CameraViewProps = {
   bleState: BleConnectionState;
   peerName: string | null;
-  capturing: boolean;
+  isNative: boolean;
+  mode: CameraMode;
+  config: CameraConfig;
+  calibration: CalibrationProfile;
+  /** Latest camera picture as a data URL; null while the camera is off. */
+  previewImage: string | null;
   lastSentShot: ShotTelemetry | null;
   sentCount: number;
+  undeliveredCount: number;
   lastRemoteCommand: string | null;
   onStartAdvertising: () => void;
   onStopAdvertising: () => void;
-  onStartCapture: (opts: {
-    fps: number;
-    shutterDenominator: number;
-    calibration: CalibrationProfile;
-    ballMarkingsMode: 'spinsight-dotted' | 'standard-plain';
-  }) => void;
+  onChangeConfig: (config: CameraConfig) => void;
+  onOpenPreview: () => void;
+  onStartCapture: () => void;
   onStopCapture: () => void;
   onBroadcastShot: (shot: ShotTelemetry) => void;
-  onCalibrationChange: (cal: CalibrationProfile) => void;
 };
 
 type CalPointKey = 'leftEdge' | 'netTop' | 'rightEdge';
 
-const FRAME_W = 640;
-const FRAME_H = 360;
+const { width: FRAME_W, height: FRAME_H } = CALIBRATION_FRAME;
+
+function useIsPortrait(): boolean {
+  const query = '(orientation: portrait)';
+  const [portrait, setPortrait] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setPortrait(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  return portrait;
+}
 
 export function CameraView({
   bleState,
   peerName,
-  capturing,
+  isNative,
+  mode,
+  config,
+  calibration: cal,
+  previewImage,
   lastSentShot,
   sentCount,
+  undeliveredCount,
   lastRemoteCommand,
   onStartAdvertising,
   onStopAdvertising,
+  onChangeConfig,
+  onOpenPreview,
   onStartCapture,
   onStopCapture,
   onBroadcastShot,
-  onCalibrationChange,
 }: CameraViewProps) {
-  const [fps, setFps] = useState(240);
-  const [shutterDenominator, setShutterDenominator] = useState(2000);
-  const [markingsMode, setMarkingsMode] = useState<'spinsight-dotted' | 'standard-plain'>('spinsight-dotted');
+  const { fps, shutterDenominator, ballMarkingsMode, points } = config;
+  const capturing = mode === 'capturing';
+  const portrait = useIsPortrait();
   const [activeMarker, setActiveMarker] = useState<CalPointKey | null>(null);
-  const [points, setPoints] = useState<{ leftEdge: Point2D; netTop: Point2D; rightEdge: Point2D }>({
-    leftEdge: { x: 64, y: 274 },
-    netTop: { x: 320, y: 245 },
-    rightEdge: { x: 576, y: 274 },
-  });
   const [preset, setPreset] = useState<ShotPreset>('topspin-loop');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const cal = computeCalibration({
-    ...points,
-    frameWidth: FRAME_W,
-    frameHeight: FRAME_H,
-  });
-
+  const [preview, setPreview] = useState<HTMLImageElement | null>(null);
   useEffect(() => {
-    onCalibrationChange(cal);
-  }, [cal.pixelsPerMeter, cal.tiltAngleRad, cal.isValid, onCalibrationChange]);
+    if (!previewImage) {
+      setPreview(null);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => setPreview(img);
+    img.src = previewImage;
+    return () => {
+      img.onload = null;
+    };
+  }, [previewImage]);
 
   // Draw crisp side-on table calibration overlay
   useEffect(() => {
@@ -86,23 +108,27 @@ export function CameraView({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    ctx.fillStyle = '#0B1220';
-    ctx.fillRect(0, 0, FRAME_W, FRAME_H);
+    if (preview) {
+      ctx.drawImage(preview, 0, 0, FRAME_W, FRAME_H);
+    } else {
+      ctx.fillStyle = '#0B1220';
+      ctx.fillRect(0, 0, FRAME_W, FRAME_H);
 
-    // Subtle club background grid
-    ctx.strokeStyle = 'rgba(148,163,184,0.08)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= FRAME_W; x += 40) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, FRAME_H);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= FRAME_H; y += 40) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(FRAME_W, y);
-      ctx.stroke();
+      // Subtle club background grid
+      ctx.strokeStyle = 'rgba(148,163,184,0.08)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= FRAME_W; x += 40) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, FRAME_H);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= FRAME_H; y += 40) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(FRAME_W, y);
+        ctx.stroke();
+      }
     }
 
     // Table surface line
@@ -121,18 +147,6 @@ export function CameraView({
     ctx.moveTo(points.netTop.x, netBaseY);
     ctx.lineTo(points.netTop.x, points.netTop.y);
     ctx.stroke();
-
-    // Dotted ball preview traveling arc
-    if (capturing) {
-      ctx.strokeStyle = 'rgba(239,68,68,0.6)';
-      ctx.setLineDash([6, 6]);
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(points.leftEdge.x + 25, points.leftEdge.y - 60);
-      ctx.quadraticCurveTo(points.netTop.x, points.netTop.y - 80, points.rightEdge.x - 30, points.rightEdge.y - 25);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
 
     // Draw markers
     const markers: Array<{ key: CalPointKey; p: Point2D; color: string; label: string }> = [
@@ -154,14 +168,14 @@ export function CameraView({
       ctx.textAlign = 'center';
       ctx.fillText(m.label, m.p.x, m.p.y - 14);
     }
-  }, [points, activeMarker, capturing]);
+  }, [points, activeMarker, preview]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!activeMarker) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.round(((e.clientX - rect.left) / rect.width) * FRAME_W);
     const y = Math.round(((e.clientY - rect.top) / rect.height) * FRAME_H);
-    setPoints((prev) => ({ ...prev, [activeMarker]: { x, y } }));
+    onChangeConfig({ ...config, points: { ...points, [activeMarker]: { x, y } } });
     setActiveMarker(null);
   };
 
@@ -214,17 +228,22 @@ export function CameraView({
             </button>
           )}
 
+          {isNative && mode === 'off' && (
+            <button
+              type="button"
+              onClick={onOpenPreview}
+              data-testid="open-preview-btn"
+              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-600 bg-slate-800 px-4 text-sm font-semibold text-slate-100 transition hover:bg-slate-700"
+            >
+              <Crosshair className="h-4 w-4" aria-hidden="true" />
+              Show Camera to Calibrate
+            </button>
+          )}
+
           {!capturing ? (
             <button
               type="button"
-              onClick={() =>
-                onStartCapture({
-                  fps,
-                  shutterDenominator,
-                  calibration: cal,
-                  ballMarkingsMode: markingsMode,
-                })
-              }
+              onClick={onStartCapture}
               data-testid="start-capture-btn"
               className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-red-600 px-4 text-sm font-bold text-white transition hover:bg-red-500"
             >
@@ -308,6 +327,12 @@ export function CameraView({
             </span>
           </div>
 
+          {isNative && portrait && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+              Mount the phone in landscape. Calibration only holds for the orientation it was made in.
+            </div>
+          )}
+
           {cal.warnings.length > 0 && (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
               {cal.warnings.join(' · ')}
@@ -325,12 +350,13 @@ export function CameraView({
             <span>Capture Frame Rate (FPS)</span>
             <select
               value={fps}
-              onChange={(e) => setFps(Number(e.target.value))}
+              disabled={mode !== 'off'}
+              onChange={(e) => onChangeConfig({ ...config, fps: Number(e.target.value) })}
               data-testid="camera-fps-select"
               className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white"
             >
               <option value={240}>240 fps (iPhone 15+ Spin Mode)</option>
-              <option value={120}>120 fps (Low-Light Club Mode)</option>
+              <option value={120}>120 fps (Low Light, Spin Often Uncertain)</option>
               <option value={60}>60 fps (Speed Only Fallback)</option>
             </select>
           </label>
@@ -339,7 +365,7 @@ export function CameraView({
             <span>Manual Shutter Lock</span>
             <select
               value={shutterDenominator}
-              onChange={(e) => setShutterDenominator(Number(e.target.value))}
+              onChange={(e) => onChangeConfig({ ...config, shutterDenominator: Number(e.target.value) })}
               data-testid="camera-shutter-select"
               className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white"
             >
@@ -352,9 +378,9 @@ export function CameraView({
           <label className="flex flex-col gap-1 text-xs text-slate-300">
             <span>Ball Markings</span>
             <select
-              value={markingsMode}
+              value={ballMarkingsMode}
               onChange={(e) =>
-                setMarkingsMode(e.target.value as 'spinsight-dotted' | 'standard-plain')
+                onChangeConfig({ ...config, ballMarkingsMode: e.target.value as BallMarkingsMode })
               }
               data-testid="camera-ball-mode-select"
               className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-white"
@@ -390,6 +416,7 @@ export function CameraView({
             </button>
             <p className="text-xs text-slate-400 tabular-nums" data-testid="camera-sent-count">
               Packets sent: <strong className="text-white">{sentCount}</strong>
+              {undeliveredCount > 0 ? ` · Not delivered: ${undeliveredCount}` : ''}
               {lastSentShot
                 ? ` · Last: ${lastSentShot.speedKmh.toFixed(1)} km/h / ${lastSentShot.spinRps.toFixed(1)} rps`
                 : ''}

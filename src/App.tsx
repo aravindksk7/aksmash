@@ -1,36 +1,60 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrandHeader, type AppScreen } from './components/BrandHeader';
 import { HomeView } from './components/HomeView';
 import { DisplayView } from './components/DisplayView';
-import { CameraView } from './components/CameraView';
+import { CameraView, type CameraMode } from './components/CameraView';
 import { LabView } from './components/LabView';
+import { calibrationOf, DEFAULT_CAMERA_CONFIG, isCameraConfig, type CameraConfig } from './core/cameraConfig';
 import { evaluateDrillTarget, formatVoiceCallout } from './core/sessionStore';
+import { loadJson, saveJson } from './core/storage';
+import { analyzeNativeStroke } from './core/strokeAnalyzer';
 import type {
   BleConnectionState,
-  CalibrationProfile,
   DrillTarget,
   RemoteCommand,
+  SensorStatus,
   ShotTelemetry,
   SpeedUnit,
 } from './core/types';
 import {
   AKSmashCameraService,
   createBleTransport,
+  isNativeIos,
   type BleTransport,
   type DiscoveredBleDevice,
 } from './native/aksmashBridge';
 
+const SHOTS_KEY = 'aksmash.shots';
+const CAMERA_KEY = 'aksmash.camera';
+/** Several hours of play; keeps the saved session well inside the storage quota. */
+const MAX_SESSION_SHOTS = 5000;
+
+const isShotList = (v: unknown): v is ShotTelemetry[] =>
+  Array.isArray(v) && v.every((s) => s && typeof s.id === 'string' && Number.isFinite(s.speedKmh));
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 export default function App() {
+  const [isNative] = useState(isNativeIos);
   const [screen, setScreen] = useState<AppScreen>('home');
   const [speedUnit, setSpeedUnit] = useState<SpeedUnit>('kmh');
-  const [shots, setShots] = useState<ShotTelemetry[]>([]);
+  const [shots, setShots] = useState<ShotTelemetry[]>(() => loadJson(SHOTS_KEY, isShotList, []));
   const [bleState, setBleState] = useState<BleConnectionState>('idle');
   const [peerName, setPeerName] = useState<string | null>(null);
   const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredBleDevice[]>([]);
   const [bleErrors, setBleErrors] = useState(0);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
-  const [capturing, setCapturing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [cameraConfig, setCameraConfig] = useState<CameraConfig>(() =>
+    loadJson(CAMERA_KEY, isCameraConfig, DEFAULT_CAMERA_CONFIG)
+  );
+  const [cameraMode, setCameraMode] = useState<CameraMode>('off');
+  const [actualFps, setActualFps] = useState(0);
+  const [trackingState, setTrackingState] = useState<SensorStatus['trackingState']>('idle');
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [remoteCameraStatus, setRemoteCameraStatus] = useState<SensorStatus | null>(null);
   const [sentCount, setSentCount] = useState(0);
+  const [undeliveredCount, setUndeliveredCount] = useState(0);
   const [lastSentShot, setLastSentShot] = useState<ShotTelemetry | null>(null);
   const [lastRemoteCommand, setLastRemoteCommand] = useState<string | null>(null);
   const [streak, setStreak] = useState(0);
@@ -41,136 +65,194 @@ export default function App() {
     requiredSpinType: 'topspin',
   });
 
+  const calibration = useMemo(() => calibrationOf(cameraConfig), [cameraConfig]);
+  const status: SensorStatus = {
+    capturing: cameraMode === 'capturing',
+    actualFps,
+    shutterDenominator: cameraConfig.shutterDenominator,
+    trackingState,
+    ballMarkingsMode: cameraConfig.ballMarkingsMode,
+  };
+
   const transportRef = useRef<BleTransport | null>(null);
-  const voiceRef = useRef(voiceEnabled);
-  const unitRef = useRef(speedUnit);
-  const drillRef = useRef(drillTarget);
-  voiceRef.current = voiceEnabled;
-  unitRef.current = speedUnit;
-  drillRef.current = drillTarget;
+  // What the device event handlers, subscribed only once, need to see up to date.
+  const current = { voiceEnabled, speedUnit, drillTarget, cameraConfig, calibration, cameraMode, status };
+  const latest = useRef(current);
+  latest.current = current;
+
+  useEffect(() => {
+    if (!saveJson(SHOTS_KEY, shots)) {
+      setNotice('Storage is full: new shots will be lost when the app closes. Export now.');
+    }
+  }, [shots]);
+  useEffect(() => {
+    saveJson(CAMERA_KEY, cameraConfig);
+  }, [cameraConfig]);
+
+  /** Runs a device action, showing any failure to the user. */
+  const attempt = useCallback(async <T,>(action: Promise<T> | undefined): Promise<T | undefined> => {
+    try {
+      return await action;
+    } catch (err) {
+      setNotice(messageOf(err));
+      return undefined;
+    }
+  }, []);
 
   const recordIncomingShot = useCallback((shot: ShotTelemetry) => {
-    setShots((prev) => [shot, ...prev].slice(0, 120));
+    setShots((prev) => [shot, ...prev].slice(0, MAX_SESSION_SHOTS));
 
-    if (drillRef.current.enabled) {
-      const evalRes = evaluateDrillTarget(shot, drillRef.current);
+    const { drillTarget: target, voiceEnabled: speak, speedUnit: unit } = latest.current;
+    if (target.enabled) {
+      const evalRes = evaluateDrillTarget(shot, target);
       setStreak((prev) => (evalRes.passed ? prev + 1 : 0));
     }
 
-    if (voiceRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      const utter = new SpeechSynthesisUtterance(formatVoiceCallout(shot, unitRef.current));
+    if (speak && 'speechSynthesis' in window) {
+      const utter = new SpeechSynthesisUtterance(formatVoiceCallout(shot, unit));
       utter.rate = 1.08;
       window.speechSynthesis.cancel();
       window.speechSynthesis.speak(utter);
     }
   }, []);
 
+  const broadcastShot = useCallback(
+    async (shot: ShotTelemetry) => {
+      setLastSentShot(shot);
+      const delivered = await attempt(transportRef.current?.broadcastShot(shot));
+      (delivered ? setSentCount : setUndeliveredCount)((c) => c + 1);
+    },
+    [attempt]
+  );
+
+  const startCamera = useCallback(async (mode: 'preview' | 'capturing') => {
+    const { cameraConfig: config, calibration: cal } = latest.current;
+    setNotice(null);
+    try {
+      if (mode === 'capturing' && !cal.isValid) throw new Error('Calibrate the table before capturing.');
+      const { actualFps: fps } = await AKSmashCameraService.startCapture({
+        fps: config.fps,
+        shutterDenominator: config.shutterDenominator,
+        ballMarkingsMode: config.ballMarkingsMode,
+        calibration: cal,
+        tracking: mode === 'capturing',
+      });
+      setActualFps(fps);
+      setCameraMode(mode);
+      setTrackingState(mode === 'capturing' ? 'searching' : 'idle');
+    } catch (err) {
+      setCameraMode('off');
+      setTrackingState('error');
+      setNotice(messageOf(err));
+    }
+  }, []);
+
+  const stopCamera = useCallback(async () => {
+    setCameraMode('off');
+    setTrackingState('idle');
+    setPreviewImage(null);
+    await attempt(AKSmashCameraService.stopCapture());
+  }, [attempt]);
+
   useEffect(() => {
     const transport = createBleTransport();
     transportRef.current = transport;
 
-    const unsubState = transport.onStateChange((state, peer) => {
-      setBleState(state);
-      if (peer) setPeerName(peer);
-      if (state === 'disconnected' || state === 'idle') setPeerName(null);
-    });
-
-    const unsubDevice = transport.onDeviceFound((dev) => {
-      setDiscoveredDevices((prev) =>
-        prev.some((d) => d.id === dev.id) ? prev : [...prev, dev]
-      );
-    });
-
-    const unsubShot = transport.onShotReceived((shot) => {
-      recordIncomingShot(shot);
-    });
-
-    const unsubCmd = transport.onCommandReceived((cmd) => {
-      setLastRemoteCommand(cmd);
-      if (cmd === 'START_CAPTURE') {
-        setCapturing(true);
-      } else if (cmd === 'STOP_CAPTURE') {
-        setCapturing(false);
-        void AKSmashCameraService.stopCapture();
-      } else if (cmd === 'RESET_SESSION') {
-        setSentCount(0);
-        setLastSentShot(null);
-        setShots([]);
-        setStreak(0);
-      }
-    });
-
-    const unsubErr = transport.onError(() => {
-      setBleErrors((c) => c + 1);
-    });
-
-    const unsubNativeShot = AKSmashCameraService.onShotDetected((shot) => {
-      setLastSentShot(shot);
-      setSentCount((c) => c + 1);
-      recordIncomingShot(shot);
-      void transport.broadcastShot(shot);
-    });
+    const unsubscribe = [
+      transport.onStateChange((state, peer, message) => {
+        setBleState(state);
+        if (peer) setPeerName(peer);
+        if (message) setNotice(message);
+        if (state === 'disconnected' || state === 'idle') setPeerName(null);
+        if (state !== 'connected') setRemoteCameraStatus(null);
+      }),
+      transport.onDeviceFound((dev) => {
+        setDiscoveredDevices((prev) => (prev.some((d) => d.id === dev.id) ? prev : [...prev, dev]));
+      }),
+      transport.onShotReceived(recordIncomingShot),
+      transport.onStatusReceived(setRemoteCameraStatus),
+      transport.onCommandReceived((cmd) => {
+        setLastRemoteCommand(cmd);
+        if (cmd === 'START_CAPTURE') {
+          void startCamera('capturing');
+        } else if (cmd === 'STOP_CAPTURE') {
+          void stopCamera();
+        } else if (cmd === 'RESET_SESSION') {
+          setSentCount(0);
+          setUndeliveredCount(0);
+          setLastSentShot(null);
+          setShots([]);
+          setStreak(0);
+        } else if (cmd === 'PING') {
+          void attempt(transport.broadcastStatus(latest.current.status));
+        }
+      }),
+      transport.onError(() => setBleErrors((c) => c + 1)),
+      AKSmashCameraService.onStroke((stroke) => {
+        if (latest.current.cameraMode !== 'capturing') return;
+        const shot = analyzeNativeStroke(stroke, latest.current.calibration);
+        if (!shot) return;
+        recordIncomingShot(shot);
+        void broadcastShot(shot);
+      }),
+      AKSmashCameraService.onCaptureState(({ state, message }) => {
+        if (message) setNotice(message);
+        if (state === 'error') setCameraMode('off');
+        const running = latest.current.cameraMode === 'capturing' ? 'searching' : 'idle';
+        setTrackingState(state === 'running' ? running : 'error');
+      }),
+      AKSmashCameraService.onPreviewFrame((jpeg) => setPreviewImage(`data:image/jpeg;base64,${jpeg}`)),
+      AKSmashCameraService.onSensorStatus((s) => {
+        if (latest.current.cameraMode === 'capturing') setTrackingState(s.trackingState);
+      }),
+    ];
 
     return () => {
-      unsubState();
-      unsubDevice();
-      unsubShot();
-      unsubCmd();
-      unsubErr();
-      unsubNativeShot();
+      for (const stop of unsubscribe) stop();
       transport.dispose();
     };
-  }, [recordIncomingShot]);
+  }, [attempt, broadcastShot, recordIncomingShot, startCamera, stopCamera]);
+
+  // Keep a running camera in step with the markers and settings.
+  const { shutterDenominator, ballMarkingsMode } = cameraConfig;
+  useEffect(() => {
+    if (cameraMode === 'off') return;
+    void attempt(AKSmashCameraService.updateSettings({ shutterDenominator, ballMarkingsMode, calibration }));
+  }, [attempt, cameraMode, shutterDenominator, ballMarkingsMode, calibration]);
+
+  // Tell the iPad whenever something it shows about the camera changes.
+  const hasProblem = trackingState === 'error';
+  const isCameraDevice = cameraMode !== 'off' || hasProblem || lastRemoteCommand !== null;
+  useEffect(() => {
+    if (bleState !== 'connected' || !isCameraDevice) return;
+    void attempt(transportRef.current?.broadcastStatus(latest.current.status));
+  }, [attempt, bleState, isCameraDevice, cameraMode, hasProblem, actualFps, shutterDenominator, ballMarkingsMode]);
 
   const handleStartAdvertising = () => {
-    void transportRef.current?.startAdvertising('AKSmash-Cam');
+    void attempt(transportRef.current?.startAdvertising('AKSmash-Cam'));
   };
 
   const handleStopAdvertising = () => {
-    void transportRef.current?.stopAdvertising();
+    void attempt(transportRef.current?.stopAdvertising());
   };
 
   const handleScan = () => {
     setDiscoveredDevices([]);
-    void transportRef.current?.startScanning();
+    void attempt(transportRef.current?.startScanning());
   };
 
   const handleConnect = (deviceId: string) => {
-    void transportRef.current?.connect(deviceId);
+    void attempt(transportRef.current?.connect(deviceId));
   };
 
   const handleDisconnect = () => {
-    void transportRef.current?.disconnect();
+    void attempt(transportRef.current?.disconnect());
   };
 
-  const handleSendCommand = (cmd: RemoteCommand) => {
-    void transportRef.current?.sendCommand(cmd);
+  const handleSendCommand = async (cmd: RemoteCommand) => {
+    const sent = await attempt(transportRef.current?.sendCommand(cmd));
+    if (sent === false && cmd !== 'RESET_SESSION') setNotice('No iPhone camera is connected.');
   };
-
-  const handleBroadcastShot = (shot: ShotTelemetry) => {
-    setLastSentShot(shot);
-    setSentCount((c) => c + 1);
-    void transportRef.current?.broadcastShot(shot);
-  };
-
-  const handleStartCapture = async (opts: {
-    fps: number;
-    shutterDenominator: number;
-    calibration: CalibrationProfile;
-    ballMarkingsMode: 'spinsight-dotted' | 'standard-plain';
-  }) => {
-    setCapturing(true);
-    await AKSmashCameraService.startCapture(opts);
-  };
-
-  const handleStopCapture = async () => {
-    setCapturing(false);
-    await AKSmashCameraService.stopCapture();
-  };
-
-  const handleCalibrationChange = useCallback((cal: CalibrationProfile) => {
-    void AKSmashCameraService.setCalibration(cal);
-  }, []);
 
   const handleClearSession = () => {
     setShots([]);
@@ -186,8 +268,24 @@ export default function App() {
         peerName={peerName}
         speedUnit={speedUnit}
         onToggleUnit={() => setSpeedUnit((u) => (u === 'kmh' ? 'mph' : 'kmh'))}
-        isNative={transportRef.current?.isNative ?? false}
+        isNative={isNative}
       />
+
+      {notice && (
+        <div
+          role="alert"
+          className="mx-auto mt-3 flex max-w-6xl items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-950 px-4 py-2 text-sm text-red-100"
+        >
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="min-h-[44px] cursor-pointer px-3 text-xs font-bold uppercase"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {screen === 'home' && <HomeView onSelectScreen={setScreen} />}
 
@@ -200,12 +298,13 @@ export default function App() {
           discoveredDevices={discoveredDevices}
           peerName={peerName}
           bleErrors={bleErrors}
+          cameraStatus={remoteCameraStatus}
           voiceEnabled={voiceEnabled}
           onToggleVoice={() => setVoiceEnabled((v) => !v)}
           onScan={handleScan}
           onConnect={handleConnect}
           onDisconnect={handleDisconnect}
-          onSendCommand={handleSendCommand}
+          onSendCommand={(cmd) => void handleSendCommand(cmd)}
           onInjectShot={recordIncomingShot}
           onClearSession={handleClearSession}
           drillTarget={drillTarget}
@@ -218,24 +317,31 @@ export default function App() {
         <CameraView
           bleState={bleState}
           peerName={peerName}
-          capturing={capturing}
+          isNative={isNative}
+          mode={cameraMode}
+          config={cameraConfig}
+          calibration={calibration}
+          previewImage={previewImage}
           lastSentShot={lastSentShot}
           sentCount={sentCount}
+          undeliveredCount={undeliveredCount}
           lastRemoteCommand={lastRemoteCommand}
+          onChangeConfig={setCameraConfig}
           onStartAdvertising={handleStartAdvertising}
           onStopAdvertising={handleStopAdvertising}
-          onStartCapture={handleStartCapture}
-          onStopCapture={handleStopCapture}
-          onBroadcastShot={handleBroadcastShot}
-          onCalibrationChange={handleCalibrationChange}
+          onOpenPreview={() => void startCamera('preview')}
+          onStartCapture={() => void startCamera('capturing')}
+          onStopCapture={() => void stopCamera()}
+          onBroadcastShot={(shot) => void broadcastShot(shot)}
         />
       )}
 
       {screen === 'lab' && (
         <LabView
+          calibration={calibration}
           onSendShotToDisplay={(shot) => {
             recordIncomingShot(shot);
-            void transportRef.current?.broadcastShot(shot);
+            void attempt(transportRef.current?.broadcastShot(shot));
             setScreen('display');
           }}
         />

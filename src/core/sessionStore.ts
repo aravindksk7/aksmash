@@ -1,5 +1,10 @@
 import type { DrillEvaluation, DrillTarget, SessionStats, ShotTelemetry, SpeedUnit } from './types';
 
+/** Confidence 0 means spin was not measured (plain ball, low frame rate), not that it was zero. */
+export function hasSpinReading(shot: ShotTelemetry): boolean {
+  return shot.confidence > 0;
+}
+
 export function computeSessionStats(shots: ShotTelemetry[]): SessionStats {
   if (shots.length === 0) {
     return {
@@ -21,6 +26,7 @@ export function computeSessionStats(shots: ShotTelemetry[]): SessionStats {
   let sumSpeed = 0;
   let maxSpeed = 0;
   let sumSpin = 0;
+  let spinReadings = 0;
   let maxSpin = 0;
   let sumPower = 0;
   let maxPower = 0;
@@ -33,11 +39,13 @@ export function computeSessionStats(shots: ShotTelemetry[]): SessionStats {
   for (const s of shots) {
     sumSpeed += s.speedKmh;
     if (s.speedKmh > maxSpeed) maxSpeed = s.speedKmh;
-    sumSpin += s.spinRps;
-    if (s.spinRps > maxSpin) maxSpin = s.spinRps;
     sumPower += s.powerScore;
     if (s.powerScore > maxPower) maxPower = s.powerScore;
 
+    if (!hasSpinReading(s)) continue;
+    spinReadings++;
+    sumSpin += s.spinRps;
+    if (s.spinRps > maxSpin) maxSpin = s.spinRps;
     switch (s.spinType) {
       case 'topspin':
         topspinCount++;
@@ -62,7 +70,7 @@ export function computeSessionStats(shots: ShotTelemetry[]): SessionStats {
     count: n,
     avgSpeedKmh: Number((sumSpeed / n).toFixed(1)),
     maxSpeedKmh: Number(maxSpeed.toFixed(1)),
-    avgSpinRps: Number((sumSpin / n).toFixed(1)),
+    avgSpinRps: Number((sumSpin / Math.max(1, spinReadings)).toFixed(1)),
     maxSpinRps: Number(maxSpin.toFixed(1)),
     avgPowerScore: Number((sumPower / n).toFixed(1)),
     maxPowerScore: Number(maxPower.toFixed(1)),
@@ -154,6 +162,7 @@ export function exportSessionJson(shots: ShotTelemetry[]): string {
 export function formatVoiceCallout(shot: ShotTelemetry, unit: SpeedUnit): string {
   const speedVal = Math.round(unit === 'kmh' ? shot.speedKmh : shot.speedMph);
   const unitText = unit === 'kmh' ? 'kilometers per hour' : 'miles per hour';
+  if (!hasSpinReading(shot)) return `${speedVal} ${unitText}`;
   const spinVal = Math.round(shot.spinRps);
   const powerVal = Math.round(shot.powerScore);
   return `${speedVal} ${unitText}, ${spinVal} revs ${shot.spinType}, power ${powerVal}`;

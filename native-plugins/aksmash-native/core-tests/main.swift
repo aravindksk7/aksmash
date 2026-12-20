@@ -1,0 +1,134 @@
+// Runs the capture core (no UIKit/AVFoundation) on rendered 1080p frames.
+// Usage: core-tests <fixture-output.json>. See scripts/test-swift-core.sh.
+import Foundation
+
+let W = 1920, H = 1080
+let ppm = 1612.0 / 2.74
+let R = ppm * 0.02
+var failures = 0
+
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "  ok   \(what)" : "  FAIL \(what)")
+    if !ok { failures += 1 }
+}
+
+// As sent by the app: measured on the 640x360 calibration canvas, not in camera pixels.
+let calibration = TrackerCalibration(
+    pixelsPerMeter: ppm / 3, tableYpx: 280, tiltAngleRad: 0, ballRadiusPx: R / 3, frameWidth: 640, isValid: true)
+
+typealias V3 = (Double, Double, Double)
+func rotate(_ v: V3, _ axis: V3, _ a: Double) -> V3 {
+    let l = (axis.0 * axis.0 + axis.1 * axis.1 + axis.2 * axis.2).squareRoot()
+    let k = (axis.0 / l, axis.1 / l, axis.2 / l)
+    let c = cos(a), s = sin(a), d = (k.0 * v.0 + k.1 * v.1 + k.2 * v.2) * (1 - cos(a))
+    return (v.0 * c + (k.1 * v.2 - k.2 * v.1) * s + k.0 * d,
+            v.1 * c + (k.2 * v.0 - k.0 * v.2) * s + k.1 * d,
+            v.2 * c + (k.0 * v.1 - k.1 * v.0) * s + k.2 * d)
+}
+let pattern: [V3] = (0..<16).map { i in
+    let y = 1 - Double(i) / 15 * 2, r = max(0, 1 - y * y).squareRoot(), t = Double.pi * (3 - 5.0.squareRoot()) * Double(i)
+    return rotate((cos(t) * r, y, sin(t) * r), (1, 0.4, 0.2), 1.1)
+}
+
+var noise: UInt32 = 1
+let scene: [UInt8] = {
+    var px = [UInt8](repeating: 30, count: W * H)
+    for y in 838..<850 { for x in 154..<1766 { px[y * W + x] = 225 } }  // table edge line
+    for y in 750..<759 { for x in 956..<965 { px[y * W + x] = 225 } }  // net tape
+    for y in 300..<700 { for x in 100..<180 { px[y * W + x] = 235 } }  // player in a white shirt
+    return px
+}()
+
+func frame(ball: (x: Double, y: Double)?, spinAxis: V3 = (0, 0, -1), angle: Double = 0, dots: Bool = true) -> [UInt8] {
+    var px = scene
+    guard let b = ball else { return px }
+    let visible = dots ? pattern.map { rotate($0, spinAxis, angle) }.filter { $0.2 > 0.22 } : []
+    for y in max(0, Int(b.y - R) - 1)...min(H - 1, Int(b.y + R) + 1) {
+        for x in max(0, Int(b.x - R) - 1)...min(W - 1, Int(b.x + R) + 1) {
+            let dx = Double(x) - b.x, dy = Double(y) - b.y, d2 = (dx * dx + dy * dy) / (R * R)
+            if d2 > 1 { continue }
+            noise = noise &* 1664525 &+ 1013904223
+            var v = 205 + 40 * (1 - d2).squareRoot() + Double((noise >> 16) % 9) - 4
+            for q in visible where hypot(dx - q.0 * R, dy + q.1 * R) <= 2.6 * (0.72 + 0.28 * q.2) { v = 25 }
+            px[y * W + x] = UInt8(max(0, min(255, v)))
+        }
+    }
+    return px
+}
+
+func feed(_ t: BallTracker, _ px: [UInt8], _ i: Int) -> [BallSample]? {
+    px.withUnsafeBufferPointer {
+        t.process(luma: $0.baseAddress!, width: W, height: H, bytesPerRow: W, timestampMs: Double(i) * 1000 / 240)
+    }
+}
+
+func makeTracker(dots: Bool = true) -> BallTracker {
+    let t = BallTracker()
+    t.calibration = calibration
+    t.tracksDots = dots
+    for i in 0..<10 { _ = feed(t, scene, i) }
+    return t
+}
+
+/// Plays one flight followed by empty frames and returns every stroke the tracker reported.
+func fly(_ t: BallTracker, from i0: Int = 10, frames: Int, dots: Bool = true, spinAxis: V3 = (0, 0, -1), rps: Double = 0,
+         path: (Double) -> (x: Double, y: Double)) -> [[BallSample]] {
+    var out: [[BallSample]] = []
+    for f in 0..<(frames + 8) {
+        let s = Double(f) / 240
+        let px = f < frames ? frame(ball: path(s), spinAxis: spinAxis, angle: 2 * .pi * rps * s, dots: dots) : scene
+        if let stroke = feed(t, px, i0 + f) { out.append(stroke) }
+    }
+    return out
+}
+
+struct Case { let name: String; let speedMs: Double; let rps: Double; let axis: V3; let axisDeg: Double }
+var fixture: [[String: Any]] = []
+for c in [
+    Case(name: "topspin", speedMs: 20, rps: 65, axis: (0, 0, -1), axisDeg: 0),
+    Case(name: "topspin", speedMs: 24, rps: 100, axis: (0, 0, -1), axisDeg: 0),
+    Case(name: "backspin", speedMs: 12, rps: 50, axis: (0, 0, 1), axisDeg: 180),
+    Case(name: "sidespin", speedMs: 10, rps: 30, axis: (0, 1, 0), axisDeg: 90),
+] {
+    print("\(c.name) \(c.rps) rps at \(c.speedMs) m/s")
+    let w = 2 * Double.pi * c.rps
+    let lift = 0.5 * 1.2 * Double.pi * 0.0004 / (2 + c.speedMs / (w * 0.02)) * c.speedMs * c.speedMs / 0.0027
+    let ay = 9.81 - lift * c.axis.2
+    let path = { (s: Double) in (x: 500 + c.speedMs * s * ppm, y: 480 + 0.5 * ay * s * s * ppm) }
+    let strokes = fly(makeTracker(), frames: 16, spinAxis: c.axis, rps: c.rps, path: path)
+    check(strokes.count == 1, "reports exactly one stroke (got \(strokes.count))")
+    guard let s = strokes.first else { continue }
+    check(s.count >= 15, "tracks nearly every frame (\(s.count)/16)")
+    let worst = s.map { p -> Double in let q = path((p.timestampMs * 240 / 1000 - 10) / 240); return hypot(p.xPx - q.x, p.yPx - q.y) }.max()!
+    check(worst < 1, "center within 1 px (worst \(worst))")
+    check(s.allSatisfy { $0.dots.count >= 2 }, "sees dots in every frame")
+    fixture.append([
+        "name": c.name, "speedKmh": c.speedMs * 3.6, "spinRps": c.rps, "spinAxisDeg": c.axisDeg,
+        "stroke": ["samples": s.map { $0.dictionary }, "frameWidth": W, "frameHeight": H, "fps": 240],
+    ])
+}
+
+print("segmentation")
+check(fly(makeTracker(), frames: 60) { _ in (900, 400) }.isEmpty, "ignores a ball that is not moving")
+let slow = fly(makeTracker(), frames: 110) { (300 + 5 * $0 * ppm, 400) }
+check(slow.count == 1, "reports a slow ball once (got \(slow.count))")
+let rally = fly(makeTracker(), frames: 40) { s in (s < 20.0 / 240 ? 500 + 15 * s * ppm : 500 + 15 * (40.0 / 240 - s) * ppm, 400) }
+check(rally.count == 2, "splits a return hit into its own stroke (got \(rally.count))")
+let plain = fly(makeTracker(dots: false), frames: 16, dots: false) { (500 + 20 * $0 * ppm, 480) }
+check(plain.count == 1 && plain[0].allSatisfy { $0.dots.isEmpty }, "tracks plain balls for speed only")
+let crossing = fly(makeTracker(), frames: 16) { (100 + 20 * $0 * ppm, 480) }
+check(crossing.count == 1, "picks up a ball leaving a bright player (got \(crossing.count))")
+
+print("performance")
+let t = makeTracker()
+let busy = (0..<10).map { frame(ball: (500 + Double($0) * 40, 480), angle: Double($0)) }
+let t0 = Date()
+for i in 0..<240 { _ = feed(t, busy[i % 10], 100 + i) }
+print(String(format: "  %.2f ms per frame (budget 4.17 ms at 240 fps)", Date().timeIntervalSince(t0) * 1000 / 240))
+
+if CommandLine.arguments.count > 1 && failures == 0 {
+    let data = try! JSONSerialization.data(withJSONObject: fixture, options: [.sortedKeys])
+    try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+}
+print(failures == 0 ? "PASS" : "\(failures) FAILED")
+exit(failures == 0 ? 0 : 1)

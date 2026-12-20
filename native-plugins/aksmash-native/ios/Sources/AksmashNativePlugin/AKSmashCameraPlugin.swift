@@ -1,8 +1,11 @@
 import Foundation
 import AVFoundation
 import Capacitor
+import CoreImage
 import UIKit
 
+/// Streams camera frames into `BallTracker` and hands finished strokes to the web app, which turns
+/// them into speed and spin. Session, tracker and settings are only touched on `visionQueue`.
 @objc(AKSmashCameraPlugin)
 public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOutputSampleBufferDelegate {
     public let identifier = "AKSmashCameraPlugin"
@@ -11,41 +14,99 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
         CAPPluginMethod(name: "getCapabilities", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startCapture", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopCapture", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "setCalibration", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "setShutterSpeed", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "updateSettings", returnType: CAPPluginReturnPromise),
     ]
 
     private let captureSession = AVCaptureSession()
     private let videoOutput = AVCaptureVideoDataOutput()
     private let visionQueue = DispatchQueue(label: "com.aksmash.vision", qos: .userInteractive)
-    private let engine = BallSpinEngine()
+    private let previewQueue = DispatchQueue(label: "com.aksmash.preview", qos: .utility)
+    private let imageContext = CIContext()
+    private let tracker = BallTracker()
 
-    private var previewLayer: AVCaptureVideoPreviewLayer?
     private var activeDevice: AVCaptureDevice?
-    private var shutterDenominator: Int = 2000
+    private var shutterDenominator = 2000
     private var actualFps: Double = 240
-    private var isCapturing: Bool = false
-    private var statusCounter: Int = 0
+    private var wantsCapture = false
+    private var isTracking = false
+    private var lastTrackingState = ""
+    /// Adds to a frame's presentation time in ms to get epoch time.
+    private var epochOffsetMs: Double = 0
+    private var lastPreviewMs: Double = 0
+    private var previewInFlight = false
+
+    // MARK: - Lifecycle
+
+    override public func load() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(sessionInterrupted), name: .AVCaptureSessionWasInterrupted, object: captureSession)
+        center.addObserver(self, selector: #selector(sessionResumed), name: .AVCaptureSessionInterruptionEnded, object: captureSession)
+        center.addObserver(self, selector: #selector(sessionFailed), name: .AVCaptureSessionRuntimeError, object: captureSession)
+        center.addObserver(self, selector: #selector(orientationChanged), name: UIDevice.orientationDidChangeNotification, object: nil)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func sessionInterrupted(_ note: Notification) {
+        notifyListeners("captureState", data: [
+            "state": "interrupted",
+            "message": "The camera was interrupted by another app or a call. It resumes on its own.",
+        ])
+    }
+
+    @objc private func sessionResumed(_ note: Notification) {
+        visionQueue.async {
+            self.tracker.reset()
+            self.notifyListeners("captureState", data: ["state": "running"])
+        }
+    }
+
+    @objc private func sessionFailed(_ note: Notification) {
+        let error = note.userInfo?[AVCaptureSessionErrorKey] as? AVError
+        visionQueue.async {
+            guard self.wantsCapture else { return }
+            if error?.code == .mediaServicesWereReset {
+                self.tracker.reset()
+                self.captureSession.startRunning()
+                if self.captureSession.isRunning {
+                    self.notifyListeners("captureState", data: ["state": "running"])
+                    return
+                }
+            }
+            self.shutDown()
+            self.notifyListeners("captureState", data: [
+                "state": "error",
+                "message": "The camera stopped: \(error?.localizedDescription ?? "unknown error"). Start capture again.",
+            ])
+        }
+    }
+
+    @objc private func orientationChanged() {
+        // The interface rotates just after the device reports its new orientation.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self = self else { return }
+            let orientation = self.videoOrientation()
+            self.visionQueue.async {
+                if self.applyOrientation(orientation) { self.tracker.reset() }
+            }
+        }
+    }
+
+    // MARK: - Plugin methods
 
     @objc func getCapabilities(_ call: CAPPluginCall) {
         let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
         var maxFps = 60.0
         var resolutions: [String] = []
 
-        if let dev = device {
-            for format in dev.formats {
-                let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-                for range in format.videoSupportedFrameRateRanges {
-                    if range.maxFrameRate > maxFps {
-                        maxFps = range.maxFrameRate
-                    }
-                    if range.maxFrameRate >= 120 {
-                        let label = "\(dims.width)x\(dims.height) @ \(Int(range.maxFrameRate))fps"
-                        if !resolutions.contains(label) {
-                            resolutions.append(label)
-                        }
-                    }
-                }
+        for format in device?.formats ?? [] {
+            let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            for range in format.videoSupportedFrameRateRanges {
+                maxFps = max(maxFps, range.maxFrameRate)
+                let label = "\(dims.width)x\(dims.height) @ \(Int(range.maxFrameRate))fps"
+                if range.maxFrameRate >= 120 && !resolutions.contains(label) { resolutions.append(label) }
             }
         }
 
@@ -60,78 +121,83 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
 
     @objc func startCapture(_ call: CAPPluginCall) {
         let requestedFps = Double(call.getInt("fps") ?? 240)
-        shutterDenominator = max(120, call.getInt("shutterDenominator") ?? 2000)
-        engine.ballMarkingsMode = call.getString("ballMarkingsMode") ?? "spinsight-dotted"
+        let tracking = call.getBool("tracking") ?? true
 
-        if let calDict = call.getObject("calibration") {
-            applyCalibrationDict(calDict)
-        }
-
-        AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-            guard let self = self else { return }
+        AVCaptureDevice.requestAccess(for: .video) { granted in
             guard granted else {
                 call.reject("Camera permission denied. Enable Camera access for AKSmash in Settings.")
                 return
             }
-
-            self.visionQueue.async {
-                do {
-                    try self.configureSession(requestedFps: requestedFps)
-                    self.captureSession.startRunning()
-                    self.isCapturing = true
-                    self.attachPreviewLayer()
-                    call.resolve([
-                        "started": true,
-                        "actualFps": Int(self.actualFps),
-                    ])
-                } catch {
-                    call.reject("Failed to configure 240fps camera: \(error.localizedDescription)")
+            DispatchQueue.main.async {
+                let orientation = self.videoOrientation()
+                self.visionQueue.async {
+                    do {
+                        self.readSettings(call)
+                        try self.configureSession(requestedFps: requestedFps)
+                        self.applyOrientation(orientation)
+                        self.tracker.reset()
+                        self.captureSession.startRunning()
+                        guard self.captureSession.isRunning else {
+                            throw CameraError("The camera did not start. Close other apps using it and try again.")
+                        }
+                        let hostNowMs = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) * 1000
+                        self.epochOffsetMs = Date().timeIntervalSince1970 * 1000 - hostNowMs
+                        self.wantsCapture = true
+                        self.isTracking = tracking
+                        self.lastPreviewMs = 0
+                        self.lastTrackingState = ""
+                        call.resolve(["started": true, "actualFps": Int(self.actualFps)])
+                    } catch {
+                        self.shutDown()
+                        call.reject(error.localizedDescription)
+                    }
                 }
             }
         }
     }
 
     @objc func stopCapture(_ call: CAPPluginCall) {
-        visionQueue.async { [weak self] in
-            guard let self = self else { return }
-            if self.captureSession.isRunning {
-                self.captureSession.stopRunning()
-            }
-            self.isCapturing = false
-            self.engine.reset()
-            DispatchQueue.main.async {
-                self.previewLayer?.removeFromSuperlayer()
-                self.previewLayer = nil
-            }
+        visionQueue.async {
+            self.shutDown()
             call.resolve(["stopped": true])
         }
     }
 
-    @objc func setCalibration(_ call: CAPPluginCall) {
-        if let calDict = call.getObject("calibration") {
-            applyCalibrationDict(calDict)
+    @objc func updateSettings(_ call: CAPPluginCall) {
+        visionQueue.async {
+            self.readSettings(call)
+            if let device = self.activeDevice { self.applyManualExposure(device: device) }
+            call.resolve()
         }
-        call.resolve()
     }
 
-    @objc func setShutterSpeed(_ call: CAPPluginCall) {
-        shutterDenominator = max(120, call.getInt("shutterDenominator") ?? 2000)
-        if let device = activeDevice {
-            applyManualExposure(device: device, denominator: shutterDenominator)
-        }
-        call.resolve()
+    // MARK: - Session
+
+    private struct CameraError: LocalizedError {
+        let errorDescription: String?
+        init(_ message: String) { errorDescription = message }
     }
 
-    private func applyCalibrationDict(_ dict: JSObject) {
-        engine.calibration = AKSmashCalibration(
-            pixelsPerMeter: dict["pixelsPerMeter"] as? Double ?? 580.0,
-            tableYpx: dict["tableYpx"] as? Double ?? 840.0,
-            netXpx: dict["netXpx"] as? Double ?? 960.0,
-            netTopYpx: dict["netTopYpx"] as? Double ?? 752.0,
-            tiltAngleRad: dict["tiltAngleRad"] as? Double ?? 0.0,
-            ballRadiusPx: dict["ballRadiusPx"] as? Double ?? 11.6,
-            isValid: dict["isValid"] as? Bool ?? true
-        )
+    private func shutDown() {
+        wantsCapture = false
+        isTracking = false
+        if captureSession.isRunning { captureSession.stopRunning() }
+        tracker.reset()
+    }
+
+    private func readSettings(_ call: CAPPluginCall) {
+        shutterDenominator = max(120, call.getInt("shutterDenominator") ?? shutterDenominator)
+        if let mode = call.getString("ballMarkingsMode") { tracker.tracksDots = mode == "spinsight-dotted" }
+        guard let cal = call.getObject("calibration"),
+              let pixelsPerMeter = cal["pixelsPerMeter"] as? Double,
+              let tableYpx = cal["tableYpx"] as? Double,
+              let tiltAngleRad = cal["tiltAngleRad"] as? Double,
+              let ballRadiusPx = cal["ballRadiusPx"] as? Double,
+              let frameWidth = cal["frameWidth"] as? Double,
+              let isValid = cal["isValid"] as? Bool else { return }
+        tracker.calibration = TrackerCalibration(
+            pixelsPerMeter: pixelsPerMeter, tableYpx: tableYpx, tiltAngleRad: tiltAngleRad,
+            ballRadiusPx: ballRadiusPx, frameWidth: frameWidth, isValid: isValid)
     }
 
     private func configureSession(requestedFps: Double) throws {
@@ -142,108 +208,141 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
         captureSession.outputs.forEach { captureSession.removeOutput($0) }
 
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-            throw NSError(domain: "AKSmash", code: 1, userInfo: [NSLocalizedDescriptionKey: "No back wide camera available"])
+            throw CameraError("No back wide camera available.")
         }
         activeDevice = device
 
         let input = try AVCaptureDeviceInput(device: device)
-        if captureSession.canAddInput(input) {
-            captureSession.addInput(input)
-        }
+        guard captureSession.canAddInput(input) else { throw CameraError("The camera is not available.") }
+        captureSession.addInput(input)
 
-        // Prefer 1080p @ 240fps, then 720p @ 240fps, then highest available FPS
-        var bestFormat: AVCaptureDevice.Format?
-        var bestScore = -1.0
-        var bestFps = 60.0
-
+        // Highest frame rate first, then resolution. 16:9 only, to match the calibration canvas.
+        var best: (format: AVCaptureDevice.Format, fps: Double, width: Int32)?
         for format in device.formats {
             let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            guard dims.width <= 1920, dims.width * 9 == dims.height * 16 else { continue }
             for range in format.videoSupportedFrameRateRanges {
-                let capped = min(range.maxFrameRate, requestedFps)
-                let score = capped * 10.0 + (dims.width >= 1920 ? 500.0 : (dims.width >= 1280 ? 200.0 : 0.0))
-                if score > bestScore {
-                    bestScore = score
-                    bestFormat = format
-                    bestFps = capped
+                let fps = min(range.maxFrameRate, requestedFps)
+                if best == nil || fps > best!.fps || (fps == best!.fps && dims.width > best!.width) {
+                    best = (format, fps, dims.width)
                 }
             }
         }
+        guard let chosen = best else { throw CameraError("This camera has no supported video format.") }
 
         try device.lockForConfiguration()
-        if let fmt = bestFormat {
-            device.activeFormat = fmt
-            let duration = CMTime(value: 1, timescale: CMTimeScale(bestFps))
-            device.activeVideoMinFrameDuration = duration
-            device.activeVideoMaxFrameDuration = duration
-            actualFps = bestFps
-            engine.targetFps = Int(bestFps)
-        }
+        device.activeFormat = chosen.format
+        let duration = CMTime(value: 1, timescale: CMTimeScale(chosen.fps))
+        device.activeVideoMinFrameDuration = duration
+        device.activeVideoMaxFrameDuration = duration
         device.unlockForConfiguration()
+        actualFps = chosen.fps
 
-        applyManualExposure(device: device, denominator: shutterDenominator)
+        applyManualExposure(device: device)
 
         videoOutput.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         ]
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: visionQueue)
-
-        if captureSession.canAddOutput(videoOutput) {
-            captureSession.addOutput(videoOutput)
-        }
+        guard captureSession.canAddOutput(videoOutput) else { throw CameraError("Video frames are not available.") }
+        captureSession.addOutput(videoOutput)
     }
 
-    private func applyManualExposure(device: AVCaptureDevice, denominator: Int) {
+    private func applyManualExposure(device: AVCaptureDevice) {
         do {
             try device.lockForConfiguration()
-            let minDur = device.activeFormat.minExposureDuration
-            let targetDur = CMTime(value: 1, timescale: CMTimeScale(denominator))
-            let clamped = CMTimeCompare(targetDur, minDur) < 0 ? minDur : targetDur
-            let targetIso = min(device.activeFormat.maxISO, max(device.activeFormat.minISO, 800))
-            device.setExposureModeCustom(duration: clamped, iso: targetIso, completionHandler: nil)
+            let target = CMTime(value: 1, timescale: CMTimeScale(shutterDenominator))
+            let duration = CMTimeMaximum(target, device.activeFormat.minExposureDuration)
+            let iso = min(device.activeFormat.maxISO, max(device.activeFormat.minISO, 800))
+            device.setExposureModeCustom(duration: duration, iso: iso, completionHandler: nil)
             device.unlockForConfiguration()
         } catch {
-            // Leave auto exposure if device denies lock
+            // Leave auto exposure if the device denies the lock.
         }
     }
 
-    private func attachPreviewLayer() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, let webView = self.bridge?.webView else { return }
-            self.previewLayer?.removeFromSuperlayer()
-            let layer = AVCaptureVideoPreviewLayer(session: self.captureSession)
-            layer.videoGravity = .resizeAspectFill
-            layer.frame = webView.bounds
-            webView.isOpaque = false
-            webView.backgroundColor = .clear
-            webView.scrollView.backgroundColor = .clear
-            webView.superview?.layer.insertSublayer(layer, below: webView.layer)
-            self.previewLayer = layer
+    /// Must run on the main thread.
+    private func videoOrientation() -> AVCaptureVideoOrientation {
+        switch bridge?.viewController?.view.window?.windowScene?.interfaceOrientation {
+        case .landscapeLeft: return .landscapeLeft
+        case .portrait: return .portrait
+        case .portraitUpsideDown: return .portraitUpsideDown
+        default: return .landscapeRight
         }
     }
+
+    /// Keeps "up" in the pixel buffer the same as "up" on screen. Returns whether it changed.
+    @discardableResult
+    private func applyOrientation(_ orientation: AVCaptureVideoOrientation) -> Bool {
+        guard let connection = videoOutput.connection(with: .video),
+              connection.isVideoOrientationSupported,
+              connection.videoOrientation != orientation else { return false }
+        connection.videoOrientation = orientation
+        return true
+    }
+
+    // MARK: - Frames
 
     public func captureOutput(
         _ output: AVCaptureOutput,
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
-        guard isCapturing, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let timestampSec = CMTimeGetSeconds(pts)
+        guard wantsCapture, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let timeMs = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer)) * 1000
 
-        if let shot = engine.processPixelBuffer(pixelBuffer, timestampSec: timestampSec) {
-            notifyListeners("shotDetected", data: shot.toDictionary())
+        if isTracking { track(pixelBuffer, timeMs: timeMs) }
+
+        // Frequent pictures while placing markers, occasional ones while capturing.
+        if timeMs - lastPreviewMs >= (isTracking ? 2000 : 300) && !previewInFlight {
+            lastPreviewMs = timeMs
+            previewInFlight = true
+            sendPreview(pixelBuffer)
+        }
+    }
+
+    private func track(_ pixelBuffer: CVPixelBuffer, timeMs: Double) {
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return }
+        let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+        let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+
+        let stroke = tracker.process(
+            luma: base.assumingMemoryBound(to: UInt8.self),
+            width: width,
+            height: height,
+            bytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0),
+            timestampMs: timeMs + epochOffsetMs)
+        if let stroke = stroke {
+            notifyListeners("strokeDetected", data: [
+                "samples": stroke.map { $0.dictionary },
+                "frameWidth": width,
+                "frameHeight": height,
+                "fps": Int(actualFps),
+            ])
         }
 
-        statusCounter += 1
-        if statusCounter % 60 == 0 {
-            notifyListeners("sensorStatus", data: [
-                "capturing": isCapturing,
-                "actualFps": Int(actualFps),
-                "shutterDenominator": shutterDenominator,
-                "trackingState": engine.currentTrackingState,
-                "ballMarkingsMode": engine.ballMarkingsMode,
-            ])
+        let state = tracker.isTracking ? "tracking" : "searching"
+        if state != lastTrackingState {
+            lastTrackingState = state
+            notifyListeners("sensorStatus", data: ["trackingState": state])
+        }
+    }
+
+    private func sendPreview(_ pixelBuffer: CVPixelBuffer) {
+        previewQueue.async {
+            let image = CIImage(cvPixelBuffer: pixelBuffer)
+            let scale = 960 / max(image.extent.width, image.extent.height)
+            let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let jpeg = self.imageContext.jpegRepresentation(of: small, colorSpace: CGColorSpaceCreateDeviceRGB())
+            self.visionQueue.async {
+                self.previewInFlight = false
+                if let jpeg = jpeg, self.wantsCapture {
+                    self.notifyListeners("previewFrame", data: ["jpegBase64": jpeg.base64EncodedString()])
+                }
+            }
         }
     }
 }

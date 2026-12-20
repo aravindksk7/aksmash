@@ -12,8 +12,10 @@ import {
   hexToBytes,
   encodeCommand,
   decodeCommand,
+  encodeSensorStatus,
+  decodeSensorStatus,
 } from '../../src/core/bleCodec';
-import type { ShotTelemetry, RemoteCommand } from '../../src/core/types';
+import type { SensorStatus, ShotTelemetry, RemoteCommand } from '../../src/core/types';
 
 const sampleShot: ShotTelemetry = {
   id: 'shot-test-1',
@@ -103,5 +105,19 @@ describe('20-byte BLE binary packet codec (AKS-4)', () => {
       expect(decodeCommand(encoded)).toBe(cmd);
     }
     expect(() => decodeCommand(new Uint8Array([0xff, 0xff]))).toThrow(/command/i);
+  });
+
+  it('round-trips sensor status and rejects corruption', () => {
+    const status: SensorStatus = {
+      capturing: true,
+      actualFps: 120,
+      shutterDenominator: 4000,
+      trackingState: 'tracking',
+      ballMarkingsMode: 'standard-plain',
+    };
+    const packet = encodeSensorStatus(status);
+    expect(decodeSensorStatus(packet)).toEqual(status);
+    packet[3] ^= 0xff;
+    expect(() => decodeSensorStatus(packet)).toThrow(/CRC/i);
   });
 });

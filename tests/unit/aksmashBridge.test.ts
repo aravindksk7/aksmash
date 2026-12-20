@@ -98,7 +98,7 @@ describe('AKSmash Capacitor bridge & binary BLE simulator transport (AKS-7)', ()
     expect(dispStates).toContain('connected');
     expect(camStates).toContain('connected');
 
-    await cam.broadcastShot(testShot);
+    expect(await cam.broadcastShot(testShot)).toBe(true);
     expect(receivedShots).toHaveLength(1);
     expect(receivedShots[0].speedKmh).toBeCloseTo(81.2, 1);
     expect(receivedShots[0].spinRps).toBeCloseTo(108.4, 1);
@@ -160,5 +160,15 @@ describe('AKSmash Capacitor bridge & binary BLE simulator transport (AKS-7)', ()
     expect(caps.isNative).toBe(false);
     expect(caps.maxFps).toBeGreaterThanOrEqual(60);
     expect(caps.supportedResolutions.length).toBeGreaterThan(0);
+  });
+
+  it('reports a shot as undelivered when no display is connected', async () => {
+    const cam = createWebBleTransport({
+      channelName: 'test-ble-alone',
+      ChannelImpl: MockBroadcastChannel as unknown as typeof BroadcastChannel,
+    });
+    await cam.startAdvertising();
+    expect(await cam.broadcastShot(testShot)).toBe(false);
+    cam.dispose();
   });
 });

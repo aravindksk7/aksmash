@@ -10,6 +10,8 @@ workflows:
     scripts:
       - name: Install npm dependencies
         script: npm ci
+      - name: Test Swift capture core
+        script: npm run test:swift
       - name: Run unit tests
         script: npm test
       - name: Typecheck and build web assets
