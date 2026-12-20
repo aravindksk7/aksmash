@@ -241,7 +241,7 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
       )}
 
       {/* Synthetic pixel tracker benchmark */}
-      <section className="grid gap-5 lg:grid-cols-2">
+      <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <div className="arena-card flex flex-col gap-4 rounded-[16px] p-4">
           <h2 className="font-display text-[17px] font-semibold tracking-tight text-[var(--color-text-primary)]">
             Synthetic 3D Dotted-Ball Runner

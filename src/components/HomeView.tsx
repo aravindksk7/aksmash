@@ -97,7 +97,7 @@ export function HomeView({ onSelectScreen }: HomeViewProps) {
       </section>
 
       {/* Role cards */}
-      <section className="grid gap-4 md:grid-cols-3" aria-label="Choose device role">
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-3" aria-label="Choose device role">
         {ROLES.map(({ id, title, body, cta, icon: Icon, tint, testid }) => (
           <button
             key={id}

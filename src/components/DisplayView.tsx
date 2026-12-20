@@ -240,7 +240,7 @@ export function DisplayView({
       </section>
 
       {/* Giant across-the-table live hero cards */}
-      <section className="grid gap-4 lg:grid-cols-4" aria-label="Live shot metrics">
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-4" aria-label="Live shot metrics">
         {/* SPEED */}
         <article className="arena-card flex flex-col justify-between rounded-[20px] p-6" data-testid="hero-speed-card">
           <div className="flex items-center justify-between">
@@ -307,7 +307,7 @@ export function DisplayView({
       </section>
 
       {/* Drill target + quick simulator */}
-      <section className="grid gap-4 lg:grid-cols-3">
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="arena-card rounded-[16px] p-4 lg:col-span-2">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -347,7 +347,7 @@ export function DisplayView({
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
               <span>Min Speed (km/h)</span>
               <input

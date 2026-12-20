@@ -311,7 +311,7 @@ export function CameraView({
         </div>
       </section>
 
-      <section className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Where the phone stands">
+      <section className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Where the phone stands">
         {(
           [
             ['net', 'Net Camera', 'Speed and spin. Phone 50-100 cm from the ball, near the net.'],
@@ -342,7 +342,7 @@ export function CameraView({
       </section>
 
       {/* Calibration viewport + settings */}
-      <section className="grid gap-5 lg:grid-cols-3">
+      <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div
           ref={calibrationRef}
           className="arena-card flex flex-col gap-3 rounded-[16px] p-4 lg:col-span-2 phone-landscape:grid phone-landscape:grid-cols-[minmax(0,1fr)_9.5rem] phone-landscape:grid-rows-[auto_1fr]"
