@@ -22,6 +22,34 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
 
+  # The newest iOS has launch rules that older build machines never exercise.
+  launch-on-ios-27:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync ios
+      - name: Build for the simulator
+        working-directory: ios/App
+        run: |
+          xcodebuild -version
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Launch and check the app stays open
+        run: bash scripts/check-simulator-launch.sh ios/App/build/Build/Products/Release-iphonesimulator/App.app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-launch
+          path: simulator-launch/
+
   build-ios-ipa:
     runs-on: macos-15
     steps:
