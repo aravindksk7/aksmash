@@ -59,6 +59,9 @@ public final class BallTracker {
     private let minSamples = 6
     /// A ball this big is close by: it crosses the picture in fewer frames, but is unmistakable in each.
     private let closeUpRadius = 20.0
+    /// Above this radius the local-contrast dot finder runs. Real balls show shading and greyish dots
+    /// that a single brightness cut misses; the local finder handles them well down to about this size.
+    private let closeUpDotRadius = 13.0
     private let closeUpSamples = 4
     private let maxSamples = 48
     private let maxMissed = 5
@@ -285,7 +288,7 @@ public final class BallTracker {
         let w = x1 - x0 + 1, h = y1 - y0 + 1
         guard w > 4, h > 4 else { return [] }
 
-        if ball.radius >= closeUpRadius { return findDotsCloseUp(image, ball, x0: x0, y0: y0, w: w, h: h) }
+        if ball.radius >= closeUpDotRadius { return findDotsCloseUp(image, ball, x0: x0, y0: y0, w: w, h: h) }
 
         let dark = Int(ball.meanLuma * 0.55)
         let searchRadius = ball.radius * 0.97, centerRadius = ball.radius * 0.92
