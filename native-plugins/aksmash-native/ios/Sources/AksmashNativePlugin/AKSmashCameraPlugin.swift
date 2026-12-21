@@ -6,7 +6,8 @@ import CoreImage
 import UIKit
 
 /// Streams camera frames into `BallTracker` and hands finished strokes to the web app, which turns
-/// them into speed and spin. Session, tracker and settings are only touched on `visionQueue`.
+/// them into speed and spin. Session, tracker and settings are only touched on `visionQueue`; finished
+/// strokes are handed, as values, to `strokeQueue` for sending.
 @objc(AKSmashCameraPlugin)
 public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOutputSampleBufferDelegate {
     public let identifier = "AKSmashCameraPlugin"
@@ -23,6 +24,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
     private let videoOutput = AVCaptureVideoDataOutput()
     private let visionQueue = DispatchQueue(label: "com.aksmash.vision", qos: .userInteractive)
     private let previewQueue = DispatchQueue(label: "com.aksmash.preview", qos: .utility)
+    private let strokeQueue = DispatchQueue(label: "com.aksmash.strokes", qos: .userInitiated)
     private let imageContext = CIContext()
     private let tracker = BallTracker()
     private let motion = CMMotionManager()
@@ -260,6 +262,18 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
                 return
             }
             let down = min(1, max(-1, -gravity.z))
+            // The format's field of view gives the lens's focal length in pixels, and with the ball's 20 mm
+            // radius, how far away the ball is. Distortion correction crops the picture, so it sees less.
+            var fieldOfView = 0.0
+            if let device = activeDevice {
+                let format = device.activeFormat
+                let degrees = device.isGeometricDistortionCorrectionEnabled
+                    ? format.geometricDistortionCorrectedVideoFieldOfView : format.videoFieldOfView
+                fieldOfView = Double(degrees) * .pi / 180
+            }
+            // The field of view spans the picture's long side, whichever way the phone is held.
+            let longSide = Double(max(CVPixelBufferGetWidthOfPlane(pixelBuffer, 0), CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)))
+            let focalLengthPx = fieldOfView > 0 ? longSide / 2 / tan(fieldOfView / 2) : 0
             ballSearch = nil
             tracker.reset()
             search.call.resolve([
@@ -270,6 +284,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
                 "frameWidth": CVPixelBufferGetWidthOfPlane(pixelBuffer, 0),
                 "frameHeight": CVPixelBufferGetHeightOfPlane(pixelBuffer, 0),
                 "lensPosition": Double(lensPosition ?? 0.5),
+                "focalLengthPx": focalLengthPx,
                 // Gravity along the lens tells how far the camera looks down.
                 "pitchRad": asin(down),
             ])
@@ -471,12 +486,17 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
             chroma: CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1)?.assumingMemoryBound(to: UInt8.self),
             chromaBytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1))
         if let stroke = stroke {
-            notifyListeners("strokeDetected", data: [
-                "samples": stroke.map { $0.dictionary },
-                "frameWidth": width,
-                "frameHeight": height,
-                "fps": Int(actualFps),
-            ])
+            // A whole flight is hundreds of samples; converting them for the web view can take longer than
+            // the 4 ms between frames, so it happens off the camera queue, in order.
+            let fps = Int(actualFps)
+            strokeQueue.async {
+                self.notifyListeners("strokeDetected", data: [
+                    "samples": stroke.map { $0.dictionary },
+                    "frameWidth": width,
+                    "frameHeight": height,
+                    "fps": fps,
+                ])
+            }
         }
 
         let state = tracker.isTracking ? "tracking" : "searching"

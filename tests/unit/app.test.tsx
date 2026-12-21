@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { BleConnectionState, NativeStroke, RemoteCommand, SensorStatus, ShotTelemetry } from '../../src/core/types';
 import { generateSimulatedShot } from '../../src/core/ballSimulator';
+import { DEFAULT_CAMERA_CONFIG } from '../../src/core/cameraConfig';
 import { idealSamples } from '../support/syntheticBall';
 
 // Stands in for the iPhone plugins, which cannot run here.
@@ -55,7 +56,12 @@ import App from '../../src/App';
 
 const emit = {
   command: (c: RemoteCommand) => act(async () => device.on.command(c as never)),
-  stroke: (s: NativeStroke) => act(async () => device.on.stroke(s as never)),
+  // A flight is held briefly in case more of the same ball follows, then becomes a shot.
+  stroke: (s: NativeStroke) =>
+    act(async () => {
+      device.on.stroke(s as never);
+      await new Promise((done) => setTimeout(done, 350));
+    }),
   shot: (s: ShotTelemetry) => act(async () => device.on.shot(s as never)),
   state: (s: BleConnectionState) => act(async () => device.on.state(s as never)),
   status: (s: SensorStatus) => act(async () => device.on.status(s as never)),
@@ -71,6 +77,14 @@ const open = (nav: string) => fireEvent.click(screen.getByTestId(`nav-${nav}`));
 describe('App on a device', () => {
   beforeEach(() => {
     localStorage.clear();
+    // A dotted-ball session starts only once the ball has been set up.
+    localStorage.setItem(
+      'aksmash.camera',
+      JSON.stringify({
+        ...DEFAULT_CAMERA_CONFIG,
+        ballSetup: { xPx: 320, yPx: 250, radiusPx: 6, pitchRad: 0, lensPosition: 0.55, dotsSeen: 6, distanceM: 1.2, dotRangeM: 2.2 },
+      })
+    );
     HTMLCanvasElement.prototype.getContext = (() => null) as never;
     window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never;
     device.startCapture.mockReset().mockResolvedValue({ started: true, actualFps: 240 });
@@ -189,6 +203,28 @@ describe('App on a device', () => {
     expect(screen.getByTestId('hero-spin-value').textContent).toBe('--');
   });
 
+  it('draws no spin axis from noise: a low-confidence reading shows as not readable', async () => {
+    render(<App />);
+    open('display');
+    // The robot clips read 0-120 rps of noise at confidence up to 0.5; none of it may reach the dial.
+    await emit.shot({ ...generateSimulatedShot('topspin-loop'), spinRps: 87, spinAxisDeg: 40, confidence: 0.4 });
+    const dial = screen.getByTestId('spin-axis-dial');
+    expect(dial.querySelector('svg')?.getAttribute('aria-label')).toBe('Spin not readable');
+    expect(dial.querySelector('line')).toBeNull();
+    expect(dial.textContent).toContain('Not readable');
+    expect(dial.textContent).not.toContain('40°');
+    expect(screen.getByTestId('hero-spin-card').textContent).toContain('Not readable');
+  });
+
+  it('draws the spin axis when the dots were read', async () => {
+    render(<App />);
+    open('display');
+    await emit.shot({ ...generateSimulatedShot('topspin-loop'), spinRps: 60, spinAxisDeg: 10, confidence: 0.9 });
+    const dial = screen.getByTestId('spin-axis-dial');
+    expect(dial.querySelector('line')).not.toBeNull();
+    expect(dial.querySelector('svg')?.getAttribute('aria-label')).toMatch(/^Spin axis 10 degrees/);
+  });
+
   it('drops a Bluetooth or camera warning once the problem is over, but keeps unrelated ones', async () => {
     render(<App />);
     const problem = (name: string, data: unknown[]) => act(async () => device.on[name](...(data as never[])));
@@ -262,5 +298,51 @@ describe('App on a device', () => {
     await act(async () => fireEvent.click(screen.getByTestId('ball-setup-btn')));
     expect(screen.getByRole('alert').textContent).toContain('No ball found');
     expect(screen.getByTestId('calibration-status-badge').textContent).toContain('Not set up');
+  });
+  it('will not measure a dotted ball until it has been set up', async () => {
+    localStorage.setItem('aksmash.camera', JSON.stringify(DEFAULT_CAMERA_CONFIG));
+    render(<App />);
+    open('camera');
+    expect((screen.getByTestId('start-capture-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('ball-setup-help').textContent).toContain('rest the dotted ball still');
+    await emit.command('START_CAPTURE');
+    expect(device.startCapture).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('Set Up With Ball first');
+  });
+
+  it('measures a plain ball for speed without a setup', async () => {
+    localStorage.setItem('aksmash.camera', JSON.stringify({ ...DEFAULT_CAMERA_CONFIG, ballMarkingsMode: 'standard-plain' }));
+    render(<App />);
+    open('camera');
+    expect(screen.queryByTestId('ball-setup-btn')).toBeNull();
+    await act(async () => fireEvent.click(screen.getByTestId('start-capture-btn')));
+    expect(device.startCapture).toHaveBeenCalledWith(expect.objectContaining({ tracking: true, lensPosition: null }));
+  });
+
+  it('shows the distance to the ball once set up', async () => {
+    localStorage.setItem('aksmash.camera', JSON.stringify(DEFAULT_CAMERA_CONFIG));
+    device.setUpWithBall.mockResolvedValue({
+      xPx: 960, yPx: 540, radiusPx: 24, pitchRad: 0.2, lensPosition: 0.6, dotsSeen: 6, frameWidth: 1920, frameHeight: 1080, focalLengthPx: 1440,
+    });
+    render(<App />);
+    open('camera');
+    await act(async () => fireEvent.click(screen.getByTestId('open-preview-btn')));
+    await act(async () => fireEvent.click(screen.getByTestId('ball-setup-btn')));
+    expect(screen.getByTestId('ball-setup-help').textContent).toContain('1.20 m away');
+    await act(async () => fireEvent.click(screen.getByTestId('start-capture-btn')));
+    expect(device.startCapture.mock.lastCall![0]).toMatchObject({ tracking: true, lensPosition: 0.6 });
+  });
+
+  it('sends one shot for a ball reported in two pieces', async () => {
+    render(<App />);
+    await emit.command('START_CAPTURE');
+    const samples = stroke.samples;
+    const half = samples.length >> 1;
+    await act(async () => {
+      device.on.stroke({ ...stroke, samples: samples.slice(0, half) } as never);
+      device.on.stroke({ ...stroke, samples: samples.slice(half + 2) } as never);
+      await new Promise((done) => setTimeout(done, 350));
+    });
+    expect(device.sent).toHaveLength(1);
   });
 });

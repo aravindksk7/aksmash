@@ -10,14 +10,16 @@ import {
   completeCameraConfig,
   DEFAULT_CAMERA_CONFIG,
   isCameraConfig,
+  needsBallSetup,
   type CameraConfig,
 } from './core/cameraConfig';
 import { evaluateDrillTarget, formatVoiceCallout } from './core/sessionStore';
 import { loadJson, saveJson } from './core/storage';
-import { analyzeNativeStroke } from './core/strokeAnalyzer';
+import { analyzeNativeStroke, StrokeJoiner } from './core/strokeAnalyzer';
 import type {
   BleConnectionState,
   DrillTarget,
+  NativeStroke,
   RemoteCommand,
   SensorStatus,
   ShotTelemetry,
@@ -41,6 +43,8 @@ const isShotList = (v: unknown): v is ShotTelemetry[] =>
   Array.isArray(v) && v.every((s) => s && typeof s.id === 'string' && Number.isFinite(s.speedKmh));
 
 const TRACKING_SHOWN_MS = 1200;
+/** How long a reported flight waits for a later piece of the same ball before it becomes a shot. */
+const JOIN_HOLD_MS = 300;
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -80,7 +84,7 @@ export default function App() {
   });
 
   const calibration = useMemo(() => calibrationOf(cameraConfig), [cameraConfig]);
-  const heldLens = cameraConfig.placement === 'net' ? (cameraConfig.ballSetup?.lensPosition ?? null) : null;
+  const heldLens = needsBallSetup(cameraConfig) ? (cameraConfig.ballSetup?.lensPosition ?? null) : null;
   const status: SensorStatus = {
     capturing: cameraMode === 'capturing',
     actualFps,
@@ -91,7 +95,7 @@ export default function App() {
 
   const transportRef = useRef<BleTransport | null>(null);
   // What the device event handlers, subscribed only once, need to see up to date.
-  const current = { voiceEnabled, speedUnit, drillTarget, cameraConfig, calibration, heldLens, cameraMode, status };
+  const current = { voiceEnabled, speedUnit, drillTarget, cameraConfig, calibration, heldLens, cameraMode, status, isNative };
   const latest = useRef(current);
   latest.current = current;
 
@@ -144,6 +148,11 @@ export default function App() {
     const { cameraConfig: config, calibration: cal } = latest.current;
     setNotice(null);
     try {
+      if (mode === 'capturing' && latest.current.isNative && needsBallSetup(config) && !config.ballSetup) {
+        throw new Error(
+          'Rest the dotted ball in the circle and tap Set Up With Ball first: it measures how far away the ball is and locks the focus on it.'
+        );
+      }
       if (mode === 'capturing' && !cal.isValid) {
         throw new Error(
           config.placement === 'net'
@@ -205,6 +214,26 @@ export default function App() {
     const bluetoothNotice = deviceNotice();
     const cameraNotice = deviceNotice();
 
+    // A ball the camera reported in pieces becomes one shot; the last piece is held briefly for the rest.
+    const joiner = new StrokeJoiner();
+    let joinHold = 0;
+    const handleStroke = (stroke: NativeStroke) => {
+      if (latest.current.cameraMode !== 'capturing') return;
+      const shot = analyzeNativeStroke(stroke, latest.current.calibration);
+      if (!shot) {
+        setMissReason(
+          stroke.frameWidth > stroke.frameHeight
+            ? 'Saw something move, but not at a ball\'s speed'
+            : 'Hold the phone in landscape'
+        );
+        return;
+      }
+      setMissReason(null);
+      showTracking('tracking');
+      recordIncomingShot(shot);
+      void broadcastShot(shot);
+    };
+
     const unsubscribe = [
       transport.onStateChange((state, peer, message) => {
         setBleState(state);
@@ -235,21 +264,11 @@ export default function App() {
         }
       }),
       transport.onError(() => setBleErrors((c) => c + 1)),
-      AKSmashCameraService.onStroke((stroke) => {
+      AKSmashCameraService.onStroke((piece) => {
         if (latest.current.cameraMode !== 'capturing') return;
-        const shot = analyzeNativeStroke(stroke, latest.current.calibration);
-        if (!shot) {
-          setMissReason(
-            stroke.frameWidth > stroke.frameHeight
-              ? 'Saw something move, but not at a ball\'s speed'
-              : 'Hold the phone in landscape'
-          );
-          return;
-        }
-        setMissReason(null);
-        showTracking('tracking');
-        recordIncomingShot(shot);
-        void broadcastShot(shot);
+        window.clearTimeout(joinHold);
+        for (const stroke of joiner.push(piece)) handleStroke(stroke);
+        joinHold = window.setTimeout(() => joiner.flush().forEach(handleStroke), JOIN_HOLD_MS);
       }),
       AKSmashCameraService.onCaptureState(({ state, message }) => {
         cameraNotice(message, state === 'running');
@@ -266,6 +285,7 @@ export default function App() {
 
     return () => {
       window.clearTimeout(trackingHold);
+      window.clearTimeout(joinHold);
       for (const stop of unsubscribe) stop();
       transport.dispose();
     };

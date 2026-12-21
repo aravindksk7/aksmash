@@ -9,7 +9,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { ITTF_TABLE_LENGTH_M } from '../core/calibration';
-import { CALIBRATION_FRAME, type CameraConfig } from '../core/cameraConfig';
+import { ballSetupAdvice, CALIBRATION_FRAME, needsBallSetup, type CameraConfig } from '../core/cameraConfig';
 import { hasSpinReading } from '../core/sessionStore';
 import { generateSimulatedShot, type ShotPreset } from '../core/ballSimulator';
 import type {
@@ -97,6 +97,10 @@ export function CameraView({
 }: CameraViewProps) {
   const { fps, shutterDenominator, ballMarkingsMode, points, placement, ballSetup } = config;
   const atNet = placement === 'net';
+  const setupShown = needsBallSetup(config);
+  const setupAdvice = ballSetupAdvice(config);
+  // Spin needs the ball's distance and a held focus first; the web build has no camera to set up.
+  const captureBlocked = isNative && setupShown && !ballSetup;
   const capturing = mode === 'capturing';
   const portrait = useIsPortrait();
   const [activeMarker, setActiveMarker] = useState<CalPointKey | null>(null);
@@ -157,7 +161,7 @@ export function CameraView({
       }
     }
 
-    if (atNet) {
+    if (setupShown) {
       // Where to rest the ball, and once measured, the ball itself.
       ctx.strokeStyle = ballSetup ? '#34C759' : '#FF9500';
       ctx.lineWidth = 3;
@@ -167,7 +171,7 @@ export function CameraView({
       else ctx.arc(FRAME_W / 2, FRAME_H / 2, FRAME_H / 4, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
-      return;
+      if (atNet) return;
     }
 
     // Table surface line
@@ -207,7 +211,7 @@ export function CameraView({
       ctx.textAlign = 'center';
       ctx.fillText(m.label, m.p.x, m.p.y - 14);
     }
-  }, [points, activeMarker, preview, atNet, ballSetup]);
+  }, [points, activeMarker, preview, atNet, setupShown, ballSetup]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!activeMarker) return;
@@ -291,8 +295,10 @@ export function CameraView({
             <button
               type="button"
               onClick={onStartCapture}
+              disabled={captureBlocked}
+              title={captureBlocked ? 'Set up with the ball first' : undefined}
               data-testid="start-capture-btn"
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[var(--color-brand-red)] px-4 text-[15px] font-semibold text-white transition hover:bg-[var(--color-brand-red-dark)]"
+              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[var(--color-brand-red)] px-4 text-[15px] font-semibold text-white transition hover:bg-[var(--color-brand-red-dark)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Camera className="h-4 w-4" aria-hidden="true" />
               Start Capture ({fps} fps)
@@ -327,7 +333,8 @@ export function CameraView({
             onClick={() => {
               setActiveMarker(null);
               // Close up, a faster shutter keeps spinning dots sharp.
-              if (placement !== id) onChangeConfig({ ...config, placement: id, shutterDenominator: id === 'net' ? 4000 : 2000 });
+              // A setup made from the other spot no longer holds once the phone moves.
+              if (placement !== id) onChangeConfig({ ...config, placement: id, ballSetup: null, shutterDenominator: id === 'net' ? 4000 : 2000 });
             }}
             className={`min-h-[44px] cursor-pointer rounded-[12px] border px-4 py-2.5 text-left transition ${
               placement === id
@@ -351,8 +358,9 @@ export function CameraView({
             <button
               type="button"
               onClick={capturing ? onStopCapture : onStartCapture}
+              disabled={!capturing && captureBlocked}
               data-testid="quick-capture-btn"
-              className="hidden min-h-[44px] w-full cursor-pointer items-center justify-center rounded-[11px] bg-[var(--color-brand-red)] px-3 text-[15px] font-semibold text-white phone-landscape:flex"
+              className="hidden min-h-[44px] w-full cursor-pointer items-center justify-center rounded-[11px] bg-[var(--color-brand-red)] px-3 text-[15px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 phone-landscape:flex"
             >
               {capturing ? 'Stop Capture' : 'Start Capture'}
             </button>
@@ -375,7 +383,7 @@ export function CameraView({
               )}
               {atNet
                 ? ballSetup
-                  ? `Focus locked · ${ballSetup.dotsSeen} dots seen`
+                  ? `Focus locked${ballSetup.distanceM !== undefined ? ` · ${ballSetup.distanceM.toFixed(2)} m` : ''} · ${ballSetup.dotsSeen} dots seen`
                   : 'Not set up yet'
                 : cal.isValid
                   ? `Valid · ${cal.pixelsPerMeter.toFixed(1)} px/m`
@@ -408,7 +416,7 @@ export function CameraView({
                 {capturing && (liveShot || missReason) && (
                   <span className="rounded-[10px] bg-black/65 px-3 py-1.5 text-white tabular-nums backdrop-blur-sm" data-testid="live-result">
                     {missReason ??
-                      `${liveShot!.speedKmh.toFixed(1)} km/h · ${
+                      `${liveShot!.shotKind === 'serve' ? 'Serve · ' : liveShot!.shotKind === 'rally' ? 'Rally · ' : ''}${liveShot!.speedKmh.toFixed(1)} km/h · ${
                         hasSpinReading(liveShot!) ? `${liveShot!.spinRps.toFixed(1)} rps` : 'spin not readable'
                       }`}
                   </span>
@@ -428,26 +436,7 @@ export function CameraView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 phone-landscape:col-start-2 phone-landscape:flex-col phone-landscape:items-stretch">
-            {atNet && (
-              <>
-                <button
-                  type="button"
-                  onClick={onSetUpWithBall}
-                  disabled={!cameraOn || settingUp}
-                  data-testid="ball-setup-btn"
-                  className="min-h-[44px] cursor-pointer rounded-[10px] bg-[#FF9500]/15 px-3 text-[13px] font-semibold text-[#C76E00] transition hover:bg-[#FF9500]/25 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {settingUp ? 'Focusing on the ball...' : ballSetup ? 'Set Up Again' : 'Set Up With Ball'}
-                </button>
-                <p className="text-[13px] text-[var(--color-text-secondary)]" data-testid="ball-setup-help">
-                  {!ballSetup
-                    ? 'Open the camera and rest a ball in the circle, about 10 cm from the net and off the white lines. Keep it still.'
-                    : ballSetup.dotsSeen < 3
-                      ? 'Few dots are visible, so spin may not read. Move the phone closer, turn the ball or add light, then set up again.'
-                      : 'Ready. Take the ball away and start capture. Set up again if the phone moves.'}
-                </p>
-              </>
-            )}
+
             {!atNet && (['leftEdge', 'netTop', 'rightEdge'] as CalPointKey[]).map((key) => {
               const label =
                 key === 'leftEdge' ? 'Place Left Edge' : key === 'netTop' ? 'Place Net Top' : 'Place Right Edge';
@@ -467,6 +456,25 @@ export function CameraView({
                 </button>
               );
             })}
+            {setupShown && (
+              <>
+                <button
+                  type="button"
+                  onClick={onSetUpWithBall}
+                  disabled={!cameraOn || settingUp}
+                  data-testid="ball-setup-btn"
+                  className="min-h-[44px] cursor-pointer rounded-[10px] bg-[#FF9500]/15 px-3 text-[13px] font-semibold text-[#C76E00] transition hover:bg-[#FF9500]/25 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {settingUp ? 'Focusing on the ball...' : ballSetup ? 'Set Up Again' : 'Set Up With Ball'}
+                </button>
+                <p
+                  className={`text-[13px] ${setupAdvice.tooFar ? 'font-semibold text-[#C76E00]' : 'text-[var(--color-text-secondary)]'}`}
+                  data-testid="ball-setup-help"
+                >
+                  {setupAdvice.message}
+                </p>
+              </>
+            )}
             {!atNet && (
               <span className="ml-auto text-[13px] text-[var(--color-text-secondary)] tabular-nums phone-landscape:ml-0" data-testid="calibration-metrics">
                 Tilt: {((cal.tiltAngleRad * 180) / Math.PI).toFixed(1)}° · Ball r: {cal.ballRadiusPx.toFixed(1)} px

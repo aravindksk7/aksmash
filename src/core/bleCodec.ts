@@ -1,4 +1,4 @@
-import type { RemoteCommand, SensorStatus, ShotTelemetry, SpinType } from './types';
+import type { RemoteCommand, SensorStatus, ShotKind, ShotTelemetry, SpinType } from './types';
 
 export const AKSMASH_SERVICE_UUID = 'A4530001-5A4B-4D53-4821-000000000001';
 export const AKSMASH_SHOT_CHAR_UUID = 'A4530002-5A4B-4D53-4821-000000000001';
@@ -62,6 +62,9 @@ export function computeCrc8(bytes: Uint8Array): number {
   return crc;
 }
 
+const SHOT_KIND_TO_CODE: Record<ShotKind, number> = { unknown: 0, rally: 1, serve: 2 };
+const CODE_TO_SHOT_KIND: ShotKind[] = ['unknown', 'rally', 'serve'];
+
 export function encodeShotPacket(shot: ShotTelemetry): Uint8Array {
   const buf = new ArrayBuffer(SHOT_PACKET_LENGTH);
   const view = new DataView(buf);
@@ -70,7 +73,8 @@ export function encodeShotPacket(shot: ShotTelemetry): Uint8Array {
   const spinCode = SPIN_TYPE_TO_CODE[shot.spinType] ?? 4;
 
   view.setUint8(0, SHOT_PACKET_VERSION);
-  view.setUint8(1, spinCode & 0x07);
+  // Bits 0-2 spin type, bits 3-4 serve or rally. Older readers mask off the upper bits.
+  view.setUint8(1, (spinCode & 0x07) | (SHOT_KIND_TO_CODE[shot.shotKind ?? 'unknown'] << 3));
   view.setUint16(2, clampInt(shot.speedKmh * 100, 0, 65535), false);
   view.setUint16(4, clampInt(shot.spinRps * 100, 0, 65535), false);
   view.setInt16(6, clampInt(shot.spinAxisDeg * 10, -1800, 1800), false);
@@ -108,6 +112,7 @@ export function decodeShotPacket(
   const flags = view.getUint8(1);
   const spinCode = flags & 0x07;
   const spinType = CODE_TO_SPIN_TYPE[spinCode] ?? 'no-spin';
+  const shotKind = CODE_TO_SHOT_KIND[(flags >> 3) & 0x03] ?? 'unknown';
 
   const speedKmh = Number((view.getUint16(2, false) / 100).toFixed(1));
   const spinRps = Number((view.getUint16(4, false) / 100).toFixed(1));
@@ -143,6 +148,7 @@ export function decodeShotPacket(
     confidence,
     fps,
     source: 'native-ble',
+    shotKind,
   };
 }
 

@@ -243,17 +243,17 @@ export function DisplayView({
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Live shot metrics">
         {/* SPEED */}
         <article
-          className="@container flex flex-col justify-between rounded-[22px] bg-[linear-gradient(145deg,#FF6A3D_0%,#FF2D55_100%)] p-6 text-white shadow-[0_14px_34px_-14px_rgba(255,45,85,0.65)]"
+          className="@container flex flex-col justify-between rounded-[22px] bg-[linear-gradient(145deg,#D42A1E_0%,#B0102E_100%)] p-6 text-white shadow-[0_14px_34px_-14px_rgba(255,45,85,0.65)]"
           data-testid="hero-speed-card"
         >
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold uppercase tracking-wide text-white/90">Speed</span>
-            <span className="text-[13px] font-medium text-white/70">{unitLabel}</span>
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-white">Speed</span>
+            <span className="text-[13px] font-medium text-white">{unitLabel}</span>
           </div>
           <div className="font-display tabular-nums my-2 overflow-hidden text-ellipsis text-[clamp(2.75rem,22cqi,5.5rem)] font-bold leading-none tracking-tight" data-testid="hero-speed-value">
             {latestShot ? displaySpeed.toFixed(1) : '--'}
           </div>
-          <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white/80 tabular-nums">
+          <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white tabular-nums">
             <span>Avg: <strong className="font-semibold text-white">{stats.count ? avgSpeed.toFixed(1) : '--'}</strong></span>
             <span>Peak: <strong className="font-semibold text-white">{stats.count ? maxSpeed.toFixed(1) : '--'}</strong></span>
           </div>
@@ -261,19 +261,19 @@ export function DisplayView({
 
         {/* SPIN */}
         <article
-          className="@container flex flex-col justify-between rounded-[22px] bg-[linear-gradient(145deg,#2E9BFF_0%,#0A60E0_100%)] p-6 text-white shadow-[0_14px_34px_-14px_rgba(10,96,224,0.6)]"
+          className="@container flex flex-col justify-between rounded-[22px] bg-[linear-gradient(145deg,#0A6BD6_0%,#0A48B0_100%)] p-6 text-white shadow-[0_14px_34px_-14px_rgba(10,96,224,0.6)]"
           data-testid="hero-spin-card"
         >
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold uppercase tracking-wide text-white/90">Spin Rate</span>
-            <span className="text-[13px] font-medium text-white/70">
-              {spinKnown && latestShot.confidence <= 0.5 ? 'rps · uncertain' : 'rps'}
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-white">Spin Rate</span>
+            <span className="text-[13px] font-medium text-white">
+              {latestShot && !spinKnown ? 'Not readable' : 'rps'}
             </span>
           </div>
           <div className="font-display tabular-nums my-2 overflow-hidden text-ellipsis text-[clamp(2.75rem,22cqi,5.5rem)] font-bold leading-none tracking-tight" data-testid="hero-spin-value">
             {spinKnown ? latestShot.spinRps.toFixed(1) : '--'}
           </div>
-          <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white/80 tabular-nums">
+          <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white tabular-nums">
             <span>Avg: <strong className="font-semibold text-white">{stats.count ? stats.avgSpinRps.toFixed(1) : '--'}</strong></span>
             <span>Peak: <strong className="font-semibold text-white">{stats.count ? stats.maxSpinRps.toFixed(1) : '--'}</strong></span>
           </div>
@@ -281,17 +281,17 @@ export function DisplayView({
 
         {/* POWER */}
         <article
-          className="@container flex flex-col justify-between rounded-[22px] bg-[linear-gradient(145deg,#FFB23E_0%,#FF7A00_100%)] p-6 text-white shadow-[0_14px_34px_-14px_rgba(255,122,0,0.6)]"
+          className="@container flex flex-col justify-between rounded-[22px] bg-[linear-gradient(145deg,#C25700_0%,#9E4400_100%)] p-6 text-white shadow-[0_14px_34px_-14px_rgba(255,122,0,0.6)]"
           data-testid="hero-power-card"
         >
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold uppercase tracking-wide text-white/90">Power Index</span>
-            <Zap className="h-4 w-4 text-white/90" aria-hidden="true" />
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-white">Power Index</span>
+            <Zap className="h-4 w-4 text-white" aria-hidden="true" />
           </div>
           <div className="font-display tabular-nums my-2 overflow-hidden text-ellipsis text-[clamp(2.75rem,22cqi,5.5rem)] font-bold leading-none tracking-tight" data-testid="hero-power-value">
             {latestShot ? latestShot.powerScore.toFixed(1) : '--'}
           </div>
-          <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white/80 tabular-nums">
+          <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white tabular-nums">
             <span>Spin Eff: <strong className="font-semibold text-white">{latestShot ? latestShot.spinEffect.toFixed(0) : '--'}</strong></span>
             <span>Energy: <strong className="font-semibold text-white">{latestShot ? `${latestShot.energyMj.toFixed(0)} mJ` : '--'}</strong></span>
           </div>
@@ -303,13 +303,14 @@ export function DisplayView({
             spinAxisDeg={latestShot?.spinAxisDeg ?? 0}
             spinRps={latestShot?.spinRps ?? 0}
             spinType={latestShot?.spinType ?? 'no-spin'}
+            readable={latestShot === null || spinKnown}
             size={148}
           />
           {latestShot && (
             <div className="mt-2 flex w-full justify-between border-t border-[var(--color-separator)] pt-2 text-[12px] text-[var(--color-text-secondary)] tabular-nums">
               <span>Net: <strong className="font-semibold text-[var(--color-text-primary)]">{latestShot.netClearanceCm === 0 ? '--' : `${latestShot.netClearanceCm.toFixed(1)} cm`}</strong></span>
               <span>Arc: <strong className="font-semibold text-[var(--color-text-primary)]">{latestShot.launchAngleDeg.toFixed(1)}°</strong></span>
-              <span>{Math.round(latestShot.confidence * 100)}%</span>
+              <span>Confidence: <strong className="font-semibold text-[var(--color-text-primary)]">{Math.round(latestShot.confidence * 100)}%</strong></span>
             </div>
           )}
         </article>
@@ -441,7 +442,7 @@ export function DisplayView({
               disabled={shots.length === 0}
               onClick={() => void exportSession('csv')}
               data-testid="export-csv-btn"
-              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--color-fill-secondary)] px-3 text-[13px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)] disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--color-fill-secondary)] px-3 text-[13px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Export CSV
@@ -451,7 +452,7 @@ export function DisplayView({
               disabled={shots.length === 0}
               onClick={() => void exportSession('json')}
               data-testid="export-json-btn"
-              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--color-fill-secondary)] px-3 text-[13px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)] disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--color-fill-secondary)] px-3 text-[13px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-fill-tertiary)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
               Export JSON
@@ -464,6 +465,7 @@ export function DisplayView({
             <thead>
               <tr className="ios-section-header border-b border-[var(--color-separator)] text-left">
                 <th className="py-2 pr-3 font-normal">#</th>
+                  <th className="py-2 pr-3 font-normal">Shot</th>
                 <th className="py-2 pr-3 font-normal">Speed ({unitLabel})</th>
                 <th className="py-2 pr-3 font-normal">Spin (rps)</th>
                 <th className="py-2 pr-3 font-normal">Type / Axis</th>
@@ -475,7 +477,7 @@ export function DisplayView({
             <tbody className="divide-y divide-[var(--color-separator)] tabular-nums">
               {shots.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-[var(--color-text-secondary)]">
+                  <td colSpan={8} className="py-8 text-center text-[var(--color-text-secondary)]">
                     Waiting for shots from iPhone Camera or click a Quick Simulate Shot button above.
                   </td>
                 </tr>
@@ -483,6 +485,9 @@ export function DisplayView({
                 shots.slice(0, HISTORY_ROWS).map((shot, idx) => (
                   <tr key={shot.id} className={idx === 0 ? 'bg-[var(--color-fill-tertiary)]' : ''}>
                     <td className="py-2 pr-3 text-[var(--color-text-secondary)]">{shots.length - idx}</td>
+                    <td className="py-2 pr-3 capitalize text-[var(--color-text-primary)]" data-testid="shot-kind">
+                      {shot.shotKind && shot.shotKind !== 'unknown' ? shot.shotKind : '--'}
+                    </td>
                     <td className="py-2 pr-3 font-semibold text-[var(--color-text-primary)]">
                       {(speedUnit === 'kmh' ? shot.speedKmh : shot.speedMph).toFixed(1)}
                     </td>

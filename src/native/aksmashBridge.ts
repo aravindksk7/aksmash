@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { BallSetup } from '../core/cameraConfig';
+import type { RestingBallReading } from '../core/cameraConfig';
 import {
   AKSMASH_SERVICE_UUID,
   bytesToHex,
@@ -38,7 +38,7 @@ export type CaptureSettings = {
 };
 
 /** A ball resting in the middle of the picture, in camera pixels. */
-export type RestingBall = BallSetup & { frameWidth: number; frameHeight: number };
+export type RestingBall = RestingBallReading;
 
 /** `tracking: false` only streams preview pictures, for placing the calibration markers. */
 export type CaptureOptions = CaptureSettings & { fps: number; tracking: boolean };

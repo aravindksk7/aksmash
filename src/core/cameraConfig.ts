@@ -17,6 +17,10 @@ export type BallSetup = {
   /** Focus position to lock the lens at, from 0 (near) to 1 (far). */
   lensPosition: number;
   dotsSeen: number;
+  /** Camera to ball, in metres, from the ball's size and the lens's field of view. */
+  distanceM?: number;
+  /** Farthest the ball can be for its dots to be read. */
+  dotRangeM?: number;
 };
 
 export type CameraConfig = {
@@ -56,14 +60,76 @@ export function isCameraConfig(value: unknown): value is CameraConfig {
 }
 
 /** Moves a measurement from camera pixels onto the calibration canvas. */
-export function ballSetupFrom(ball: BallSetup & { frameWidth: number; frameHeight: number }): BallSetup {
+/** Below this radius in camera pixels the dot finder cannot read a ball's markings. */
+export const MIN_DOT_RADIUS_PX = 13;
+
+export type RestingBallReading = BallSetup & {
+  frameWidth: number;
+  frameHeight: number;
+  /** Lens focal length in camera pixels; absent from older apps. */
+  focalLengthPx?: number;
+};
+
+export function ballSetupFrom(ball: RestingBallReading): BallSetup {
   const { width, height } = CALIBRATION_FRAME;
   if (Math.abs((ball.frameWidth * height) / (ball.frameHeight * width) - 1) > 0.02) {
     throw new Error('Hold the phone in landscape and set up again.');
   }
   const k = width / ball.frameWidth;
-  const { pitchRad, lensPosition, dotsSeen } = ball;
-  return { xPx: ball.xPx * k, yPx: ball.yPx * k, radiusPx: ball.radiusPx * k, pitchRad, lensPosition, dotsSeen };
+  const { pitchRad, lensPosition, dotsSeen, focalLengthPx } = ball;
+  const setup: BallSetup = { xPx: ball.xPx * k, yPx: ball.yPx * k, radiusPx: ball.radiusPx * k, pitchRad, lensPosition, dotsSeen };
+  if (focalLengthPx && focalLengthPx > 0 && ball.radiusPx > 0) {
+    setup.distanceM = round2((focalLengthPx * ITTF_BALL_RADIUS_M) / ball.radiusPx);
+    setup.dotRangeM = round2((focalLengthPx * ITTF_BALL_RADIUS_M) / MIN_DOT_RADIUS_PX);
+  }
+  return setup;
+}
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * Spin is read from the dots, so a dotted-ball session first measures how far away the ball is and locks
+ * the focus on it. A close-up has no other scale and needs it whatever the ball.
+ */
+export function needsBallSetup(config: CameraConfig): boolean {
+  return config.placement === 'net' || config.ballMarkingsMode === 'spinsight-dotted';
+}
+
+export type BallSetupAdvice = { ready: boolean; tooFar: boolean; message: string };
+
+export function ballSetupAdvice(config: CameraConfig): BallSetupAdvice {
+  const setup = config.ballSetup;
+  if (!setup) {
+    return {
+      ready: false,
+      tooFar: false,
+      message:
+        config.placement === 'net'
+          ? 'Open the camera and rest a ball in the circle, about 10 cm from the net and off the white lines. Keep it still.'
+          : 'Open the camera and rest the dotted ball still in the circle, off the white lines.',
+    };
+  }
+  const away = setup.distanceM !== undefined ? `Ball ${setup.distanceM.toFixed(2)} m away. ` : '';
+  const dotted = config.ballMarkingsMode === 'spinsight-dotted';
+  if (dotted && setup.distanceM !== undefined && setup.dotRangeM !== undefined && setup.distanceM > setup.dotRangeM) {
+    return {
+      ready: true,
+      tooFar: true,
+      message: `${away}Dots can be read only within ${setup.dotRangeM.toFixed(2)} m, so spin will not read. Move the phone closer and set up again.`,
+    };
+  }
+  if (dotted && setup.dotsSeen < 3) {
+    return {
+      ready: true,
+      tooFar: false,
+      message: `${away}Few dots are visible, so spin may not read. Move the phone closer, turn the ball or add light, then set up again.`,
+    };
+  }
+  return {
+    ready: true,
+    tooFar: false,
+    message: `${away}Ready. Take the ball away and start capture. Set up again if the phone moves.`,
+  };
 }
 
 /** Fills in settings added since the configuration was saved. */

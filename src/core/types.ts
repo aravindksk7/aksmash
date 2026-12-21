@@ -53,6 +53,12 @@ export type NativeStroke = {
   fps: number;
 };
 
+/**
+ * What the bounces say about the shot. A serve bounces once on each side of the net; a rally shot lands
+ * straight on the far side. Unknown when no bounce was seen, or the camera cannot see both sides.
+ */
+export type ShotKind = 'serve' | 'rally' | 'unknown';
+
 export type ShotSource = 'native-ble' | 'native-camera' | 'web-simulator' | 'video-lab';
 
 export type ShotTelemetry = {
@@ -71,6 +77,7 @@ export type ShotTelemetry = {
   confidence: number;
   fps: number;
   source: ShotSource;
+  shotKind?: ShotKind;
 };
 
 export type DrillTarget = {

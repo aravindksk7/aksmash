@@ -94,7 +94,7 @@ func makeTracker(dots: Bool = true) -> BallTracker {
 func fly(_ t: BallTracker, from i0: Int = 10, frames: Int, dots: Bool = true, spinAxis: V3 = (0, 0, -1), rps: Double = 0,
          path: (Double) -> (x: Double, y: Double)) -> [[BallSample]] {
     var out: [[BallSample]] = []
-    for f in 0..<(frames + 8) {
+    for f in 0..<(frames + 14) {
         let s = Double(f) / 240
         clock = s
         let px = f < frames ? frame(ball: path(s), spinAxis: spinAxis, angle: 2 * .pi * rps * s, dots: dots) : frame(ball: nil)
@@ -133,6 +133,18 @@ print("segmentation")
 check(fly(makeTracker(), frames: 60) { _ in (900, 400) }.isEmpty, "ignores a ball that is not moving")
 let slow = fly(makeTracker(), frames: 110) { (300 + 5 * $0 * ppm, 400) }
 check(slow.count == 1, "reports a slow ball once (got \(slow.count))")
+check((slow.first?.count ?? 0) >= 100, "keeps the whole flight, not only its first frames (got \(slow.map { $0.count }))")
+// Behind the net tape or on a white line the ball cannot be seen for a few frames; it is still one flight.
+let hiddenTracker = makeTracker()
+var hidden: [[BallSample]] = []
+for f in 0..<(50 + 14) {
+    let s = Double(f) / 240
+    clock = s
+    let seen = f < 50 && !(20..<28).contains(f)
+    let px = seen ? frame(ball: (300 + 10 * s * ppm, 400), angle: 2 * .pi * 40 * s) : frame(ball: nil)
+    if let stroke = feed(hiddenTracker, px, 10 + f) { hidden.append(stroke) }
+}
+check(hidden.count == 1 && hidden[0].count >= 40, "follows a ball hidden for 8 frames as one flight (got \(hidden.map { $0.count }))")
 let rally = fly(makeTracker(), frames: 40) { s in (s < 20.0 / 240 ? 500 + 15 * s * ppm : 500 + 15 * (40.0 / 240 - s) * ppm, 400) }
 check(rally.count == 2, "splits a return hit into its own stroke (got \(rally.count))")
 let plain = fly(makeTracker(dots: false), frames: 16, dots: false) { (500 + 20 * $0 * ppm, 480) }
@@ -167,7 +179,7 @@ func flyTinted(_ chroma: [UInt8]) -> Int {
     defer { size = 1 }
     // Plain-ball mode: colour is the only tell, since there are no dots to judge by.
     let t = makeTracker(dots: false)
-    return (0..<24).filter { f in
+    return (0..<30).filter { f in
         let px = f < 16 ? frame(ball: (300 + 8 * Double(f) / 240 * ppm * 2.5, 480), dots: false) : frame(ball: nil)
         return px.withUnsafeBufferPointer { l in chroma.withUnsafeBufferPointer { c in
             t.process(luma: l.baseAddress!, width: W, height: H, bytesPerRow: W, timestampMs: Double(10 + f) * 1000 / 240,
@@ -256,7 +268,7 @@ for c in [
     let path = { (s: Double) in (x: -60 + c.speedMs * s * nearPpm, y: 420 + 0.5 * ay * s * s * nearPpm) }
     let n = Int(Double(W + 120) / (c.speedMs * nearPpm) * 240)
     var strokes: [[BallSample]] = []
-    for f in 0..<(n + 8) {
+    for f in 0..<(n + 14) {
         if let s = feed(t, netFrame(at: Double(f) / 240, shutter: 4000, axis: axis, rps: c.rps, path: path), 10 + f) { strokes.append(s) }
     }
     check(strokes.count == 1, "reports exactly one stroke (got \(strokes.map { $0.count }) of \(n) frames)")

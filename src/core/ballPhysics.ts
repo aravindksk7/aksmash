@@ -552,12 +552,24 @@ export function estimateSpinFromSamples(
   };
 }
 
+/**
+ * Whether a spin estimate can be shown. The solver caps an ambiguous or poorly supported reading at
+ * AMBIGUOUS_CONFIDENCE; a plain ball or a low frame rate gives 0.
+ */
+export function spinIsReadable(confidence: number): boolean {
+  return confidence > AMBIGUOUS_CONFIDENCE;
+}
+
+/**
+ * Pass null for the spin when it could not be read: the score then rests on speed alone, on the same
+ * scale, rather than on a spin figure that is noise.
+ */
 export function computePowerMetrics(
   speedMs: number,
-  spinRps: number
+  spinRps: number | null
 ): { powerScore: number; spinEffect: number; energyMj: number } {
   const safeSpeed = Math.max(0, speedMs);
-  const safeSpin = Math.max(0, spinRps);
+  const safeSpin = Math.max(0, spinRps ?? 0);
   const speedKmh = safeSpeed * 3.6;
 
   const translationalJ = 0.5 * ITTF_BALL_MASS_KG * safeSpeed * safeSpeed;
@@ -574,8 +586,9 @@ export function computePowerMetrics(
     120
   );
 
+  const speedPart = (speedKmh / PRO_SPEED_BENCHMARK_KMH) * 100;
   const powerScore = clamp(
-    0.58 * (speedKmh / PRO_SPEED_BENCHMARK_KMH) * 100 + 0.42 * (safeSpin / PRO_POWER_SPIN_REF_RPS) * 100,
+    spinRps === null ? speedPart : 0.58 * speedPart + 0.42 * (safeSpin / PRO_POWER_SPIN_REF_RPS) * 100,
     0,
     120
   );
@@ -599,7 +612,7 @@ export function analyzeTrajectory(
   if (speed.speedMs <= 0.1) return null;
 
   const spin = estimateSpinFromSamples(samples, fps, cal);
-  const power = computePowerMetrics(speed.speedMs, spin.spinRps);
+  const power = computePowerMetrics(speed.speedMs, spinIsReadable(spin.confidence) ? spin.spinRps : null);
 
   return {
     id: `shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,

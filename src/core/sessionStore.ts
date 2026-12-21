@@ -1,8 +1,12 @@
+import { spinIsReadable } from './ballPhysics';
 import type { DrillEvaluation, DrillTarget, SessionStats, ShotTelemetry, SpeedUnit } from './types';
 
-/** Confidence 0 means spin was not measured (plain ball, low frame rate), not that it was zero. */
+/**
+ * Confidence 0 means spin was not measured (plain ball, low frame rate), not that it was zero. A low
+ * confidence means the estimate is noise: dotless balls read 0-120 rps at random with confidence up to 0.34.
+ */
 export function hasSpinReading(shot: ShotTelemetry): boolean {
-  return shot.confidence > 0;
+  return spinIsReadable(shot.confidence);
 }
 
 export function computeSessionStats(shots: ShotTelemetry[]): SessionStats {
@@ -91,10 +95,13 @@ export function evaluateDrillTarget(shot: ShotTelemetry, target: DrillTarget): D
   if (shot.speedKmh < target.minSpeedKmh) {
     reasons.push(`Speed ${shot.speedKmh.toFixed(1)} km/h below target ${target.minSpeedKmh} km/h`);
   }
-  if (shot.spinRps < target.minSpinRps) {
+  const spinTargeted = target.minSpinRps > 0 || target.requiredSpinType !== 'any';
+  if (spinTargeted && !hasSpinReading(shot)) {
+    reasons.push('Spin not readable, so the spin target cannot be checked');
+  } else if (shot.spinRps < target.minSpinRps) {
     reasons.push(`Spin ${shot.spinRps.toFixed(1)} rps below target ${target.minSpinRps} rps`);
   }
-  if (target.requiredSpinType !== 'any' && shot.spinType !== target.requiredSpinType) {
+  if (target.requiredSpinType !== 'any' && hasSpinReading(shot) && shot.spinType !== target.requiredSpinType) {
     reasons.push(`Spin type ${shot.spinType} does not match target ${target.requiredSpinType}`);
   }
 
@@ -121,6 +128,7 @@ export function exportSessionCsv(shots: ShotTelemetry[]): string {
     'confidence',
     'fps',
     'source',
+    'shotKind',
   ].join(',');
 
   const rows = shots.map((s) =>
@@ -140,6 +148,7 @@ export function exportSessionCsv(shots: ShotTelemetry[]): string {
       s.confidence,
       s.fps,
       s.source,
+      s.shotKind ?? 'unknown',
     ].join(',')
   );
 

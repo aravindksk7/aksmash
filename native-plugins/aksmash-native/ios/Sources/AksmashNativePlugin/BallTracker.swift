@@ -63,8 +63,11 @@ public final class BallTracker {
     /// that a single brightness cut misses; the local finder handles them well down to about this size.
     private let closeUpDotRadius = 13.0
     private let closeUpSamples = 4
-    private let maxSamples = 48
-    private let maxMissed = 5
+    /// Two seconds at 240 fps: a whole flight, bounces included, so one ball is one stroke.
+    private let maxSamples = 480
+    /// Frames a flight is followed without a sighting: long enough to carry it behind the net or across a
+    /// white line, where the ball cannot be told from its background.
+    private let maxMissed = 10
     private let maxSpeedMs = 45.0
 
     // Slowly adapting backdrop on a coarse grid, 8-bit fixed point.

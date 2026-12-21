@@ -163,7 +163,7 @@ window.installIosEmulator = ({ role, strokes: tableStrokes, net }) => {
         await new Promise((done) => setTimeout(done, 400));
         const { xPx, yPx, radiusPx, pitchRad } = net.setup;
         const k = 1920 / 640;
-        return { xPx: xPx * k, yPx: yPx * k, radiusPx: radiusPx * k, pitchRad, lensPosition: 0.6, dotsSeen: 5, frameWidth: 1920, frameHeight: 1080 };
+        return { xPx: xPx * k, yPx: yPx * k, radiusPx: radiusPx * k, pitchRad, lensPosition: 0.6, dotsSeen: 5, frameWidth: 1920, frameHeight: 1080, focalLengthPx: 1440 };
       },
     },
     AKSmashBluetooth: {

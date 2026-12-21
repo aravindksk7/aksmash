@@ -42,6 +42,10 @@ test('runs the native code path from calibration to export on an emulated iPhone
     await phone.getByTestId(`cal-btn-${key}`).click();
     await canvas.click({ position: { x: (x / 1920) * box.width, y: (y / 1080) * box.height } });
   }
+  // A dotted ball is set up first: its distance is measured and the focus locked on it.
+  await phone.getByTestId('ball-setup-btn').click();
+  await expect(phone.getByTestId('calibration-status-badge')).toContainText('Valid');
+  await expect(phone.getByTestId('ball-setup-help')).toContainText('m away');
   await shot(phone, '1-calibrated');
 
   // Pair, then start the phone's camera from the tablet.
@@ -137,14 +141,13 @@ test('net camera: set up with a ball, then every pass is measured by itself', as
   await page.getByTestId('placement-net').click();
   await page.addStyleTag({ content: '#ios-emulator-bar { display: none !important }' });
 
-  await page.getByTestId('start-capture-btn').click();
-  await expect(page.getByRole('alert')).toContainText('Set Up With Ball');
+  await expect(page.getByTestId('start-capture-btn')).toBeDisabled();
 
   await page.getByTestId('open-preview-btn').click();
   await page.waitForTimeout(400);
   await page.screenshot({ path: info.outputPath('net-1-place-ball.png') });
   await page.getByTestId('ball-setup-btn').click();
-  await expect(page.getByTestId('calibration-status-badge')).toContainText('Focus locked · 5 dots seen');
+  await expect(page.getByTestId('calibration-status-badge')).toContainText(/Focus locked · [\d.]+ m · 5 dots seen/);
   await expect(page.getByTestId('ball-setup-btn')).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath('net-2-ready.png') });
 

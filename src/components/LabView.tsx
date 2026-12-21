@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { computeCalibration } from '../core/calibration';
 import { analyzeVideo } from '../core/videoAnalyzer';
+import { hasSpinReading } from '../core/sessionStore';
 import { renderSyntheticBallSequence, generateSimulatedShot } from '../core/ballSimulator';
 import { processFrameSequence } from '../core/frameTracker';
 import { bytesToHex, decodeShotPacket, encodeShotPacket, hexToBytes } from '../core/bleCodec';
@@ -152,9 +153,10 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
       });
       setVideoShot(shot);
       if (shot) {
-        const spin =
-          shot.confidence > 0
-            ? `${shot.spinRps} rps ${shot.spinType} (${Math.round(shot.confidence * 100)}% confidence)`
+        const spin = hasSpinReading(shot)
+          ? `${shot.spinRps} rps ${shot.spinType} (${Math.round(shot.confidence * 100)}% confidence)`
+          : shot.confidence > 0
+            ? `spin not readable (${Math.round(shot.confidence * 100)}% confidence)`
             : 'spin not measured';
         setVideoNote(`${shot.speedKmh} km/h · ${spin} from ${ballFrames} frames`);
       } else {
