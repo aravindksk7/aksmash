@@ -131,19 +131,22 @@ func fly(_ t: BallTracker, from i0: Int = 10, frames: Int, dots: Bool = true, sp
     return out
 }
 
-struct Case { let name: String; let speedMs: Double; let rps: Double; let axis: V3; let axisDeg: Double }
+/// `push` is what the air does to the ball at this speed and spin, along the flight and upwards, in m/s²: the
+/// output of aeroAcceleration in src/core/aerodynamics.ts. The speed is the one half-way, as the ball slows down.
+struct Case { let name: String; let speedMs: Double; let rps: Double; let axis: V3; let axisDeg: Double; let push: (x: Double, y: Double) }
 var fixture: [[String: Any]] = []
 for c in [
-    Case(name: "topspin", speedMs: 20, rps: 65, axis: (0, 0, -1), axisDeg: 0),
-    Case(name: "topspin", speedMs: 24, rps: 100, axis: (0, 0, -1), axisDeg: 0),
-    Case(name: "backspin", speedMs: 12, rps: 50, axis: (0, 0, 1), axisDeg: 180),
-    Case(name: "sidespin", speedMs: 10, rps: 30, axis: (0, 1, 0), axisDeg: 90),
+    Case(name: "topspin", speedMs: 20, rps: 65, axis: (0, 0, -1), axisDeg: 0, push: (-52.9, -22.9)),
+    Case(name: "topspin", speedMs: 24, rps: 100, axis: (0, 0, -1), axisDeg: 0, push: (-80.5, -20.1)),
+    Case(name: "backspin", speedMs: 12, rps: 50, axis: (0, 0, 1), axisDeg: 180, push: (-20.3, 10.5)),
+    Case(name: "sidespin", speedMs: 10, rps: 30, axis: (0, 1, 0), axisDeg: 90, push: (-13.4, 0)),
 ] {
     print("\(c.name) \(c.rps) rps at \(c.speedMs) m/s")
-    let w = 2 * Double.pi * c.rps
-    let lift = 0.5 * 1.2 * Double.pi * 0.0004 / (2 + c.speedMs / (w * 0.02)) * c.speedMs * c.speedMs / 0.0027
-    let ay = 9.81 - lift * c.axis.2
-    let path = { (s: Double) in (x: 500 + c.speedMs * s * ppm, y: 480 + 0.5 * ay * s * s * ppm) }
+    // Over the net, the middle of the picture, half-way through its 16 frames.
+    let path = { (s: Double) -> (x: Double, y: Double) in
+        let t = s - 7.5 / 240
+        return (960 + (c.speedMs * t + 0.5 * c.push.x * t * t) * ppm, 480 + 0.5 * (9.81 - c.push.y) * t * t * ppm)
+    }
     let strokes = fly(makeTracker(), frames: 16, spinAxis: c.axis, rps: c.rps, path: path)
     check(strokes.count == 1, "reports exactly one stroke (got \(strokes.count))")
     guard let s = strokes.first else { continue }
@@ -331,11 +334,11 @@ for r in [6.0, 7.0, 8.0, 9.0] {
 
 var netFixture: [[String: Any]] = []
 for c in [
-    Case(name: "topspin", speedMs: 12, rps: 60, axis: (0, 0, -1), axisDeg: 0),
-    Case(name: "topspin", speedMs: 18, rps: 100, axis: (0, 0, -1), axisDeg: 0),
-    Case(name: "backspin", speedMs: 8, rps: 45, axis: (0, 0, 1), axisDeg: 180),
-    Case(name: "sidespin", speedMs: 8, rps: 35, axis: (0, 1, 0), axisDeg: 90),
-    Case(name: "no-spin", speedMs: 25, rps: 3, axis: (0, 0, -1), axisDeg: 0),
+    Case(name: "topspin", speedMs: 12, rps: 60, axis: (0, 0, -1), axisDeg: 0, push: (-21.2, -10.1)),
+    Case(name: "topspin", speedMs: 18, rps: 100, axis: (0, 0, -1), axisDeg: 0, push: (-38.8, -15.1)),
+    Case(name: "backspin", speedMs: 8, rps: 45, axis: (0, 0, 1), axisDeg: 180, push: (-9.6, 5.1)),
+    Case(name: "sidespin", speedMs: 8, rps: 35, axis: (0, 1, 0), axisDeg: 90, push: (-9.2, 0)),
+    Case(name: "no-spin", speedMs: 25, rps: 3, axis: (0, 0, -1), axisDeg: 0, push: (-82.0, -2.5)),
 ] {
     print("net \(c.name) \(c.rps) rps at \(c.speedMs) m/s")
     let t = BallTracker()
@@ -343,15 +346,15 @@ for c in [
     for i in 0..<10 { _ = feed(t, netScene, i) }
     // World axes as seen by a camera that looks down by `pitch`.
     let axis: V3 = (c.axis.0, c.axis.1 * cos(pitch) - c.axis.2 * sin(pitch), c.axis.1 * sin(pitch) + c.axis.2 * cos(pitch))
-    let w = 2 * Double.pi * c.rps
-    let lift = 0.5 * 1.2 * Double.pi * 0.0004 / (2 + c.speedMs / (w * 0.02)) * c.speedMs * c.speedMs / 0.0027
     let start = position(x: -60, y: 420, radius: nearR)
+    let n = Int(Double(W + 120) / (c.speedMs * nearPpm) * 240)
+    let half = Double(n) / 480
     let path = { (s: Double) -> V3 in
         // It falls straight down, which a camera looking down sees as down and away.
-        let fallen = 0.5 * (9.81 - lift * c.axis.2) * s * s
-        return (start.0 + c.speedMs * s, start.1 - fallen * cos(pitch), start.2 - fallen * sin(pitch))
+        let t = s - half
+        let fallen = 0.5 * (9.81 - c.push.y) * (half * half + t * t)
+        return (start.0 + c.speedMs * s + 0.5 * c.push.x * t * t, start.1 - fallen * cos(pitch), start.2 - fallen * sin(pitch))
     }
-    let n = Int(Double(W + 120) / (c.speedMs * nearPpm) * 240)
     var strokes: [[BallSample]] = []
     for f in 0..<(n + tail) {
         if let s = feed(t, netFrame(at: Double(f) / 240, shutter: 4000, axis: axis, rps: c.rps, path: path), 10 + f) { strokes.append(s) }

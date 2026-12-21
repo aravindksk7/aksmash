@@ -1,3 +1,4 @@
+import { aeroAcceleration } from '../../src/core/aerodynamics';
 import { computeCalibration } from '../../src/core/calibration';
 import type { BallFrameSample, CalibrationProfile, CameraIntrinsics, Point2D } from '../../src/core/types';
 
@@ -28,7 +29,7 @@ export function rotate(v: Vec3, axis: Vec3, angle: number): Vec3 {
 }
 
 /**
- * Ideal dot observations of a 16-dot ball, optionally with a vertical acceleration in m/s². Seen straight on,
+ * Ideal dot observations of a 16-dot ball, falling and curving as its spin makes it unless `ayMs2` says otherwise. Seen straight on,
  * or through `lens` as a camera sees it.
  */
 export function idealSamples(opts: {
@@ -49,10 +50,15 @@ export function idealSamples(opts: {
     return rotate([Math.cos(golden * i) * r, y, Math.sin(golden * i) * r], [1, 0.4, 0.2], 1.1);
   });
   const R = cal.ballRadiusPx;
+  // It slows down in the air; the speed is the one half-way.
+  const speedMs = opts.speedMs ?? 20;
+  const half = ((opts.frames ?? 14) - 1) / opts.fps / 2;
+  const length = Math.hypot(...opts.axis);
+  const [drag, lift] = aeroAcceleration([speedMs, 0, 0], opts.axis.map((a) => (a * 2 * Math.PI * opts.rps) / length) as Vec3);
   return Array.from({ length: opts.frames ?? 14 }, (_, f) => {
     const t = f / opts.fps;
-    const xPx = 300 + (opts.speedMs ?? 20) * t * cal.pixelsPerMeter;
-    const yPx = 500 - 0.5 * (opts.ayMs2 ?? 0) * t * t * cal.pixelsPerMeter;
+    const xPx = 300 + (speedMs * t + 0.5 * drag * (t - half) ** 2) * cal.pixelsPerMeter;
+    const yPx = 500 - 0.5 * (opts.ayMs2 ?? lift - 9.81) * (t - half) ** 2 * cal.pixelsPerMeter;
     const visible: Point2D[] = dots
       .map((d) => rotate(d, opts.axis, 2 * Math.PI * opts.rps * t))
       .flatMap((d) => {

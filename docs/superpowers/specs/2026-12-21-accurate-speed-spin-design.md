@@ -74,6 +74,7 @@ Everything preserves the 100% offline 2-device club architecture (iPhone 15+ cam
 
 ### Hard Constraints
 
+- **Camera position:** always at the center of the table, in line with the net and looking across it, in both Net Camera and Whole Table. No other position is supported, designed for or tested. The ball's direction and its distance from the camera still vary.
 - **Offline 2-device club setup:** iPhone 15+ camera sensor + iPad Live Club Meter via direct CoreBluetooth BLE (`version = 0x01`).
 - **240 fps frame budget:** Swift per-frame vision processing in `BallTracker.swift` must stay **<2.5 ms/frame** (hard deadline `4.17 ms`), **measured on an iPhone**. Docker timing only catches large regressions.
 - **BLE backward compatibility:** 20-byte shot packet and 8-byte status packet lengths remain unchanged; new fields use only spare upper flag bits.

@@ -19,6 +19,8 @@ export type CalibrationPoints = {
 
 export type CalibrationProfile = {
   pixelsPerMeter: number;
+  /** The scale at the table, where `pixelsPerMeter` was taken from a ball nearer or farther than it. */
+  tablePixelsPerMeter?: number;
   tableYpx: number;
   netXpx: number;
   netTopYpx: number;
@@ -84,6 +86,8 @@ export type ShotKind = 'serve' | 'rally' | 'unknown';
 
 export type ShotSource = 'native-ble' | 'native-camera' | 'web-simulator' | 'video-lab';
 
+export type SpeedQuality = 'high' | 'medium' | 'low';
+
 export type ShotTelemetry = {
   id: string;
   timestampMs: number;
@@ -101,6 +105,13 @@ export type ShotTelemetry = {
   fps: number;
   source: ShotSource;
   shotKind?: ShotKind;
+  /** How far the speed can be trusted, 0 to 1. Not sent over Bluetooth. */
+  speedConfidence?: number;
+  speedQuality?: SpeedQuality;
+  /** Whether the speed is the one at the net rather than half-way along what was seen. */
+  speedAtNet?: boolean;
+  /** Movement and rotation together, in km/h; movement only when the spin could not be read. */
+  powerKmh?: number;
 };
 
 export type DrillTarget = {

@@ -1,4 +1,5 @@
-import { computePowerMetrics, magnusVertical } from './ballPhysics';
+import { aeroAcceleration, magnusAcceleration } from './aerodynamics';
+import { computePowerMetrics } from './ballPhysics';
 import { ITTF_BALL_RADIUS_M } from './calibration';
 import { defaultIntrinsics, directionToCamera, surfacePoint } from './cameraGeometry';
 import type { BallFrameSample, CalibrationProfile, CameraIntrinsics, ShotTelemetry, SpinType } from './types';
@@ -84,9 +85,12 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
   const vxPx = speedMs * Math.cos(launchRad) * cal.pixelsPerMeter;
   const vyPx = -speedMs * Math.sin(launchRad) * cal.pixelsPerMeter;
 
-  // Real flights curve: gravity plus the lift produced by the spin.
+  // Real flights slow down and curve: drag, gravity and the lift produced by the spin. The speed is the one half-way.
   const omega = spinAxis.map((a) => a * 2 * Math.PI * spinRps) as Vec3;
-  const ayPx = (9.81 - magnusVertical(omega, 1, speedMs)) * cal.pixelsPerMeter;
+  const air = aeroAcceleration([speedMs * Math.cos(launchRad), speedMs * Math.sin(launchRad), 0], omega);
+  const axPx = air[0] * cal.pixelsPerMeter;
+  const ayPx = (9.81 - air[1]) * cal.pixelsPerMeter;
+  const halfSec = (frameCount - 1) / fps / 2;
 
   const totalDx = vxPx * ((frameCount - 1) / fps);
   const startX = Math.max(ballRadiusPx + 20, width * 0.5 - totalDx * 0.5);
@@ -98,7 +102,8 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
 
   for (let f = 0; f < frameCount; f++) {
     const tSec = f / fps;
-    const cx = startX + vxPx * tSec;
+    const fromHalf = tSec - halfSec;
+    const cx = startX + vxPx * tSec + 0.5 * axPx * fromHalf * fromHalf;
     const cy = startY + vyPx * tSec + 0.5 * ayPx * tSec * tSec;
     const angle = 2 * Math.PI * spinRps * tSec;
 
@@ -227,6 +232,8 @@ export type PinholeShotOptions = {
   height?: number;
   fps?: number;
   maxFrames?: number;
+  /** Drag and lift compared with what the solver believes. */
+  airScale?: number;
 };
 
 const DEFAULT_NOISE = { dotPx: 0.3, centerPx: 0.2, radiusFrac: 0.01 };
@@ -238,9 +245,15 @@ export function renderPinholeBallSamples(options: PinholeShotOptions): {
   gravity: Vec3;
   /** The flight starts or ends where the picture does; speed is at the middle of the flight. */
   groundTruth: { speedMs: number; spinRps: number; spinAxisDeg: number };
+  /** Speed and climb at a moment of the flight. */
+  at: (timestampMs: number) => { speedMs: number; climbDeg: number };
+  /** Spin in camera axes, in rad/s. */
+  omega: Vec3;
+  /** Of gravity and lift at the middle of the flight, in m/s², up positive. */
+  verticalAcceleration: number;
 } {
   const { speedMs, spinRps, spinAxisDeg = 0, distanceM, heightM = 0, crossCourtDeg = 0, climbDeg = 2, pitchDeg = 0 } = options;
-  const { pattern = 'spiral', seed, noise = DEFAULT_NOISE, width = 1920, height = 1080, fps = 240, maxFrames = Infinity } = options;
+  const { pattern = 'spiral', seed, noise = DEFAULT_NOISE, width = 1920, height = 1080, fps = 240, maxFrames = Infinity, airScale = 1 } = options;
   const k = options.intrinsics ?? { fx: 1400, fy: 1400, cx: width / 2, cy: height / 2, source: 'calibrated' as const };
   const random = seededRandom(seed);
   const gauss = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
@@ -255,10 +268,28 @@ export function renderPinholeBallSamples(options: PinholeShotOptions): {
   const omega = axis.map((a) => a * 2 * Math.PI * spinRps) as Vec3;
   const climb = climbDeg * rad;
   const v0: Vec3 = [heading[0] * Math.cos(climb) * speedMs, Math.sin(climb) * speedMs, heading[2] * Math.cos(climb) * speedMs];
-  const lift = magnusVertical(omega, 1, speedMs);
   const middle: Vec3 = [0, heightM, -distanceM];
+  /** Place and velocity in level axes, t seconds from the middle of the flight. */
+  const stateAt = (t: number): { p: Vec3; v: Vec3 } => {
+    const steps = Math.ceil(Math.abs(t) * 2000);
+    const dt = t / Math.max(1, steps);
+    const push = (v: Vec3): Vec3 => {
+      const air = aeroAcceleration(v, omega);
+      return [air[0] * airScale, air[1] * airScale - 9.81, air[2] * airScale];
+    };
+    let p: Vec3 = [0, 0, 0];
+    let v = v0;
+    for (let i = 0; i < steps; i++) {
+      const a = push(v);
+      const half: Vec3 = [v[0] + (a[0] * dt) / 2, v[1] + (a[1] * dt) / 2, v[2] + (a[2] * dt) / 2];
+      const b = push(half);
+      p = [p[0] + half[0] * dt, p[1] + half[1] * dt, p[2] + half[2] * dt];
+      v = [v[0] + b[0] * dt, v[1] + b[1] * dt, v[2] + b[2] * dt];
+    }
+    return { p, v };
+  };
   const position = (t: number): Vec3 => {
-    const moved = toCamera([v0[0] * t, v0[1] * t + 0.5 * (lift - 9.81) * t * t, v0[2] * t]);
+    const moved = toCamera(stateAt(t).p);
     return [middle[0] + moved[0], middle[1] + moved[1], middle[2] + moved[2]];
   };
   const project = (p: Vec3) => ({ x: k.cx - (k.fx * p[0]) / p[2], y: k.cy + (k.fy * p[1]) / p[2] });
@@ -297,7 +328,18 @@ export function renderPinholeBallSamples(options: PinholeShotOptions): {
   const samples: BallFrameSample[] = [];
   for (let i = 0, s = sampleAt(0); s && samples.length < maxFrames; s = sampleAt(++i)) samples.push(s);
   for (let i = -1, s = sampleAt(-1); s && samples.length < maxFrames; s = sampleAt(--i)) samples.unshift(s);
-  return { samples, intrinsics: k, gravity: toCamera([0, -1, 0]), groundTruth: { speedMs, spinRps, spinAxisDeg } };
+  return {
+    samples,
+    intrinsics: k,
+    gravity: toCamera([0, -1, 0]),
+    groundTruth: { speedMs, spinRps, spinAxisDeg },
+    at: (timestampMs) => {
+      const { v } = stateAt(timestampMs / 1000);
+      return { speedMs: Math.hypot(...v), climbDeg: Math.atan2(v[1], Math.hypot(v[0], v[2])) / rad };
+    },
+    omega: toCamera(omega),
+    verticalAcceleration: airScale * magnusAcceleration(v0, omega)[1] - 9.81,
+  };
 }
 
 export type ShotPreset = 'topspin-loop' | 'heavy-backspin' | 'sidespin-serve' | 'flat-smash' | 'random';

@@ -1,6 +1,7 @@
-import { analyzeTrajectory, crossRadius } from './ballPhysics';
+import { analyzeTrajectory } from './ballPhysics';
 import { ITTF_BALL_RADIUS_M, scaleCalibration } from './calibration';
 import { defaultIntrinsics } from './cameraGeometry';
+import { crossRadius } from './flight3d';
 import type { BallFrameSample, CalibrationProfile, CameraModel, NativeStroke, ShotKind, ShotTelemetry } from './types';
 
 const MIN_SAMPLES = 6;
@@ -38,7 +39,12 @@ export function scaleToBall(samples: BallFrameSample[], cal: CalibrationProfile)
   const radiusPx = radii[Math.floor(radii.length / 2)];
   const ratio = radiusPx / cal.ballRadiusPx;
   if (!cal.scaleFromBall && ratio > 0.75 && ratio < 1.35) return cal;
-  return { ...cal, pixelsPerMeter: radiusPx / ITTF_BALL_RADIUS_M, ballRadiusPx: radiusPx };
+  return {
+    ...cal,
+    pixelsPerMeter: radiusPx / ITTF_BALL_RADIUS_M,
+    ballRadiusPx: radiusPx,
+    tablePixelsPerMeter: cal.scaleFromBall ? undefined : cal.pixelsPerMeter,
+  };
 }
 
 /** Samples either side of a bounce that must show the ball coming down, then going up. */
@@ -93,6 +99,12 @@ export function measuredSegment(samples: BallFrameSample[], bounces: number[], m
   return samples;
 }
 
+/** The flight after the bounce that ended `flight`, up to the next one; empty if no bounce ended it. */
+function flightAfterBounce(samples: BallFrameSample[], bounces: number[], flight: BallFrameSample[]): BallFrameSample[] {
+  const end = bounces.findIndex((i) => samples[i] === flight[flight.length - 1]);
+  return end < 0 ? [] : samples.slice(bounces[end] + 1, bounces[end + 1]);
+}
+
 /** Turns a ball flight tracked by the native camera into a shot, or null if it was not one. */
 export function analyzeNativeStroke(stroke: NativeStroke, calibration: CalibrationProfile): ShotTelemetry | null {
   const minSamples = calibration.scaleFromBall ? MIN_CLOSE_UP_SAMPLES : MIN_SAMPLES;
@@ -105,7 +117,8 @@ export function analyzeNativeStroke(stroke: NativeStroke, calibration: Calibrati
     intrinsics: stroke.intrinsics ?? defaultIntrinsics(stroke.frameWidth, stroke.frameHeight),
     gravity: stroke.gravity,
   };
-  const shot = analyzeTrajectory(flight, cal, stroke.fps, 'native-camera', camera);
+  const after = cal.scaleFromBall ? [] : flightAfterBounce(stroke.samples, bounces, flight);
+  const shot = analyzeTrajectory(flight, cal, stroke.fps, 'native-camera', camera, after);
   if (!shot || shot.speedKmh < MIN_SPEED_KMH || shot.speedKmh > MAX_SPEED_KMH) return null;
   return { ...shot, shotKind: classifyShot(stroke.samples, bounces, scaled) };
 }

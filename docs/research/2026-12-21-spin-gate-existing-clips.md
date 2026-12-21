@@ -34,3 +34,17 @@ Both columns come from the same short pieces of the clip. An earlier run over th
 
 - **Marking jig v2 (Task 8) is not justified yet.** Shots failed because of smear and glare, not because too few dots faced the camera.
 - **Still open:** at least 30 dotted shots filmed by the app itself, the motor rig at known spins, and the phone checks. Until then, the geometry has been tested only on drawn pictures.
+
+## Speed check on the robot clips, after the 3D fit
+
+The camera was solved again from the lines of the table in clips `09.58.02` and `10.00.39`: focal length 1103 px, tilted down 42.6° (±0.3°), 0.837 m above the table and 13 cm from the net line. When the ball bounces, its center is therefore 0.817 m below the camera, whatever size it appears.
+
+| Ball edge | Height below camera at the bounce, clip 1 / clip 2 | Speed at the net, clip 1 / clip 2 |
+|---|---|---|
+| Tracker before Task 4 | 0.72 / 0.72 m | 18.8 / 15.4 km/h |
+| New sub-pixel edge | 0.82 / 0.81 m | 21.6 / 17.4-17.9 km/h |
+| True | 0.817 m | |
+
+The old edge included the blur's slant, so the ball looked about 12% too big and too near. The reference speeds in `2026-12-20-measurement-accuracy.md` (18.9 and 16.0 km/h) used that same size as a depth cue, so they are about 11% too low. This is one bounce per clip with the new edge; the old edge gave the same height over 6 and 11 bounces.
+
+Dotted clip, five short pieces: the same two shots read confidently before and after the alias rule. None of the readable shots spins at 50-90 rps at 10 m/s or more, so these clips cannot show whether the alias rule hides good readings of the most common club shots.

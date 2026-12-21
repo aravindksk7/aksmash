@@ -1,3 +1,4 @@
+import { magnusAcceleration } from './aerodynamics';
 import {
   ITTF_BALL_MASS_KG,
   ITTF_BALL_RADIUS_M,
@@ -5,6 +6,7 @@ import {
   pixelToTableMeters,
 } from './calibration';
 import { directionToCamera, projectDotToWorldSphere, type Vec3 } from './cameraGeometry';
+import { checkBounceImpulse, crossRadius, fitFlight3D, gravityFromPitch, measureVerticalAcceleration, speedOf } from './flight3d';
 import type { BallFrameSample, CalibrationProfile, CameraModel, Point2D, ShotSource, ShotTelemetry, SpinType } from './types';
 
 const KMH_TO_MPH = 0.621371192;
@@ -12,12 +14,18 @@ const PRO_SPEED_BENCHMARK_KMH = 110;
 const PRO_SPIN_BENCHMARK_RPS = 140;
 const PRO_POWER_SPIN_REF_RPS = 130;
 const MAX_HEMISPHERE_R2 = 0.96;
-/** Fastest spin worth considering when deciding whether a reading could be an alias. */
+/** Fastest spin worth considering when deciding whether a reading could be an alias, for any ball and for a fast one. */
 const MAX_PLAUSIBLE_SPIN_RPS = 150;
+const MAX_FAST_BALL_SPIN_RPS = 190;
+const FAST_BALL_MS = 10;
+/** Two spins must curve the ball this differently, and one fit this many times better, to tell them apart. */
+const MIN_CURVE_DIFFERENCE_MS2 = 10;
+const MIN_CURVE_RATIO = 2.5;
+/** Fewest standard errors between the two, so that noise alone cannot pick the wrong one. */
+const MIN_CURVE_SIGMAS = 4;
 const MIN_SPIN_FPS = 100;
 const AMBIGUOUS_CONFIDENCE = 0.5;
 const GRAVITY_MS2 = 9.81;
-const AIR_DENSITY = 1.2;
 const NO_SPIN_THRESHOLD_RPS = 8;
 
 function clamp(v: number, min: number, max: number): number {
@@ -289,6 +297,7 @@ type FramePair = { a: DotView; b: DotView; lag: number };
 
 const MAX_LAG = 6;
 const COARSE_CANDIDATES = 200;
+const HALF_TURN_CANDIDATES = 60;
 
 /** Dots turned further from the camera than this are not expected to be found. */
 const VISIBLE_Z = 0.35;
@@ -359,16 +368,12 @@ function wrapRotation(w: Vec3): Vec3 {
   return [w[0] * k, w[1] * k, w[2] * k];
 }
 
-/**
- * Finds the single per-frame rotation that best explains every frame pair at once. Spin is constant
- * over a flight this short, so pooling all pairs works even when few dots stay visible per pair.
- */
-function findConsensusRotation(frames: FramePair[]): { w: Vec3; score: number; margin: number; matched: number } | null {
+/** Every rotation of the grid, those that explain these pairs best first. */
+function rankRotations(pairs: FramePair[]): Vec3[] {
   // Eight pairs spread over the flight are enough to rank the coarse grid.
-  const adjacent = frames.filter((f) => f.lag < 1.5);
-  const stride = Math.max(1, Math.floor(adjacent.length / 8));
-  const subset = adjacent.filter((_, i) => i % stride === 0).slice(0, 8);
-  const coarse = ROTATION_GRID.map((w) => {
+  const stride = Math.max(1, Math.floor(pairs.length / 8));
+  const subset = pairs.filter((_, i) => i % stride === 0).slice(0, 8);
+  return ROTATION_GRID.map((w) => {
     let score = 0;
     let expected = 0;
     for (const { a, b } of subset) {
@@ -377,10 +382,27 @@ function findConsensusRotation(frames: FramePair[]): { w: Vec3; score: number; m
       expected += m.expected;
     }
     return { w, score: score / (expected + 2) };
-  }).sort((p, q) => q.score - p.score);
+  })
+    .sort((p, q) => q.score - p.score)
+    .map(({ w }) => w);
+}
+
+/**
+ * Finds the single per-frame rotation that best explains every frame pair at once. Spin is constant
+ * over a flight this short, so pooling all pairs works even when few dots stay visible per pair.
+ */
+function findConsensusRotation(frames: FramePair[]): { w: Vec3; score: number; margin: number; matched: number } | null {
+  const seeds = [
+    ...rankRotations(frames.filter((f) => f.lag < 1.5)).slice(0, COARSE_CANDIDATES),
+    // Near half a turn a frame, no dot stays in view for two frames running, but it is back after another.
+    // The turn over two frames is then a small one, and each frame turns half of it and half a revolution.
+    ...rankRotations(frames.filter((f) => f.lag >= 1.5 && f.lag < 2.5))
+      .slice(0, HALF_TURN_CANDIDATES)
+      .map((u) => scale3(u, norm3(u) > 1e-6 ? 0.5 - Math.PI / norm3(u) : 0)),
+  ];
 
   const refined: Array<{ w: Vec3; score: number; matched: number }> = [];
-  for (const { w: seed } of coarse.slice(0, COARSE_CANDIDATES)) {
+  for (const seed of seeds) {
     let w = seed;
     // Lock on with neighbouring frames, then extend to wider gaps as the estimate sharpens.
     for (const [gate, maxLag] of [[0.35, 1.5], [0.25, 1.5], [0.2, 2.5], [0.2, MAX_LAG + 0.5]]) {
@@ -407,7 +429,7 @@ function findConsensusRotation(frames: FramePair[]): { w: Vec3; score: number; m
 }
 
 /** Least-squares vertical acceleration in m/s², or null when the path is too short, noisy or bounces. */
-function fitVerticalAcceleration(samples: BallFrameSample[], cal: CalibrationProfile): number | null {
+function fitVerticalAcceleration(samples: BallFrameSample[], cal: CalibrationProfile): { value: number; stdErr: number } | null {
   if (samples.length < 8) return null;
   const t0 = samples[0].timestampMs;
   const span = (samples[samples.length - 1].timestampMs - t0) / 1000;
@@ -433,12 +455,28 @@ function fitVerticalAcceleration(samples: BallFrameSample[], cal: CalibrationPro
   if (rms * cal.pixelsPerMeter > 1.5) return null;
   // Standard error of the second derivative of a quadratic fit over n even samples.
   const stdErr = (rms * Math.sqrt(720 / pts.length)) / (span * span);
-  return stdErr < 8 ? (2 * c[2]) / (span * span) / Math.cos(cal.pitchRad ?? 0) : null;
+  return stdErr < 8 ? { value: (2 * c[2]) / (span * span) / Math.cos(cal.pitchRad ?? 0), stdErr } : null;
 }
 
-/** Which way is down for a camera that looks down by `pitch` and is held level. */
-function gravityFromPitch(pitch: number): Vec3 {
-  return [0, -Math.cos(pitch), -Math.sin(pitch)];
+type Spins = { direct: Vec3; alias: Vec3 };
+
+/** Which of two spins, in camera axes, bends the flight as it was seen to bend; null when that cannot be told. */
+function settleByCurve(samples: BallFrameSample[], spins: Spins, gravity: Vec3, cal?: CalibrationProfile, camera?: CameraModel): keyof Spins | null {
+  const curve = camera ? measureVerticalAcceleration(samples, camera, cal) : cal ? fitVerticalAcceleration(samples, cal) : null;
+  if (!curve) return null;
+  let velocity: Vec3;
+  if ('velocity' in curve) velocity = curve.velocity as Vec3;
+  else {
+    const speedMs = computeSpeedMetrics(samples, cal!).speedMs;
+    velocity = [Math.sign(samples[samples.length - 1].xPx - samples[0].xPx) * speedMs, 0, 0];
+  }
+  const [direct, alias] = [spins.direct, spins.alias].map((w) => -dot3(magnusAcceleration(velocity, w), gravity));
+  const lift = curve.value + GRAVITY_MS2;
+  const [offDirect, offAlias] = [Math.abs(lift - direct), Math.abs(lift - alias)];
+  const difference = Math.abs(direct - alias);
+  if (difference <= MIN_CURVE_DIFFERENCE_MS2 || difference < MIN_CURVE_SIGMAS * curve.stdErr) return null;
+  if (Math.max(offDirect, offAlias) <= MIN_CURVE_RATIO * Math.min(offDirect, offAlias)) return null;
+  return offDirect < offAlias ? 'direct' : 'alias';
 }
 
 /** Turns a rotation seen by the camera into level axes: across the picture, up, and towards the camera. */
@@ -453,12 +491,7 @@ function levelAxis(v: Vec3, gravity: Vec3): Vec3 {
 
 /** Vertical Magnus acceleration (m/s², up positive) for a given spin. */
 export function magnusVertical(omega: Vec3, flightDirX: number, speedMs: number): number {
-  const w = norm3(omega);
-  if (w < 1e-6 || speedMs < 1) return 0;
-  const area = Math.PI * ITTF_BALL_RADIUS_M ** 2;
-  const lift = 1 / (2 + speedMs / (w * ITTF_BALL_RADIUS_M));
-  const accel = (0.5 * AIR_DENSITY * area * lift * speedMs * speedMs) / ITTF_BALL_MASS_KG;
-  return accel * (omega[2] / w) * (flightDirX >= 0 ? 1 : -1);
+  return magnusAcceleration([flightDirX >= 0 ? speedMs : -speedMs, 0, 0], omega)[1];
 }
 
 /** Frames given to the rotation search. Its cost grows with every frame, its accuracy barely does. */
@@ -476,16 +509,6 @@ export function spinWindow(samples: BallFrameSample[]): BallFrameSample[] {
     }
   }
   return samples.slice(start, start + SPIN_WINDOW_FRAMES);
-}
-
-/**
- * The ball's radius in each frame, free of motion blur. Where its edge was unclear, the frames that are sure
- * know better, if there are enough of them.
- */
-export function crossRadius(samples: BallFrameSample[]): (s: BallFrameSample) => number {
-  const own = (s: BallFrameSample) => s.minorRadiusPx ?? s.radiusPx;
-  const sure = samples.filter((s) => s.sharp).map(own).sort((a, b) => a - b);
-  return (s) => (s.sharp === false && sure.length >= 3 ? sure[Math.floor(sure.length / 2)] : own(s));
 }
 
 /** Without a camera model every ball is taken as seen straight on. */
@@ -513,13 +536,17 @@ export function estimateSpinFromSamples(
   samples: BallFrameSample[],
   fps: number,
   cal?: CalibrationProfile,
-  camera?: CameraModel
+  camera?: CameraModel,
+  /** The flight that followed, when a bounce ended this one. */
+  afterBounce: BallFrameSample[] = []
 ): {
   spinRps: number;
   spinAxisDeg: number;
   spinType: SpinType;
   confidence: number;
   axisVector: Vec3;
+  /** Spin in camera axes, in rad/s. */
+  omega: Vec3;
 } {
   const unknown = {
     spinRps: 0,
@@ -527,6 +554,7 @@ export function estimateSpinFromSamples(
     spinType: 'no-spin' as SpinType,
     confidence: 0,
     axisVector: [0, 0, -1] as Vec3,
+    omega: [0, 0, 0] as Vec3,
   };
   if (samples.length < 2 || fps < MIN_SPIN_FPS) return unknown;
 
@@ -556,27 +584,29 @@ export function estimateSpinFromSamples(
 
   // Frames only show rotation modulo one turn: w and its long-way-round twin look identical.
   const gravity = camera?.gravity ?? gravityFromPitch(cal?.pitchRad ?? 0);
-  let omega = levelAxis(scale3(fit.w, 1 / dtSec), gravity);
+  let omega = scale3(fit.w, 1 / dtSec);
   const flightDirX = samples[samples.length - 1].xPx - samples[0].xPx;
   const angle = norm3(fit.w);
   const aliasRps = (2 * Math.PI - angle) / dtSec / (2 * Math.PI);
-  if (angle > 1e-3 && aliasRps <= MAX_PLAUSIBLE_SPIN_RPS) {
-    const alias = scale3(omega, 1 - (2 * Math.PI) / angle);
-    const ay = cal ? fitVerticalAcceleration(samples, cal) : null;
-    let resolved = false;
-    if (cal && ay !== null) {
-      const speedMs = computeSpeedMetrics(samples, cal).speedMs;
-      const direct = magnusVertical(omega, flightDirX, speedMs);
-      const other = magnusVertical(alias, flightDirX, speedMs);
-      const directErr = Math.abs(ay + GRAVITY_MS2 - direct);
-      const otherErr = Math.abs(ay + GRAVITY_MS2 - other);
-      resolved =
-        Math.abs(direct - other) > 10 && Math.max(directErr, otherErr) > 2 * Math.min(directErr, otherErr);
-      if (resolved && otherErr < directErr) omega = alias;
+  const couldBeAlias = () => {
+    if (angle <= 1e-3 || aliasRps > MAX_FAST_BALL_SPIN_RPS) return false;
+    if (aliasRps <= MAX_PLAUSIBLE_SPIN_RPS) return true;
+    const speedMs = camera ? speedOf(samples, camera, cal) : cal ? computeSpeedMetrics(samples, cal).speedMs : 0;
+    return speedMs >= FAST_BALL_MS;
+  };
+  if (couldBeAlias()) {
+    const spins = { direct: omega, alias: scale3(omega, 1 - (2 * Math.PI) / angle) };
+    let settled = settleByCurve(samples, spins, gravity, cal, camera);
+    if (!settled && camera && afterBounce.length > 0) {
+      const byBounce = checkBounceImpulse(samples, afterBounce, camera, spins.direct, spins.alias, cal);
+      if (byBounce !== 'inconclusive') settled = byBounce;
     }
-    if (!resolved) confidence = Math.min(confidence, AMBIGUOUS_CONFIDENCE);
+    if (settled) omega = spins[settled];
+    else confidence = Math.min(confidence, AMBIGUOUS_CONFIDENCE);
   }
 
+  const cameraOmega = omega;
+  omega = levelAxis(omega, gravity);
   const mag = norm3(omega);
   const spinRps = mag / (2 * Math.PI);
   const axisVector: Vec3 = mag > 1e-6 ? [omega[0] / mag, omega[1] / mag, omega[2] / mag] : [0, 0, -1];
@@ -588,6 +618,7 @@ export function estimateSpinFromSamples(
     spinType,
     confidence: Number(confidence.toFixed(2)),
     axisVector,
+    omega: cameraOmega,
   };
 }
 
@@ -606,7 +637,7 @@ export function spinIsReadable(confidence: number): boolean {
 export function computePowerMetrics(
   speedMs: number,
   spinRps: number | null
-): { powerScore: number; spinEffect: number; energyMj: number } {
+): { powerScore: number; spinEffect: number; energyMj: number; powerKmh: number } {
   const safeSpeed = Math.max(0, speedMs);
   const safeSpin = Math.max(0, spinRps ?? 0);
   const speedKmh = safeSpeed * 3.6;
@@ -636,29 +667,48 @@ export function computePowerMetrics(
     powerScore: Number(powerScore.toFixed(1)),
     spinEffect: Number(spinEffect.toFixed(1)),
     energyMj: Number(energyMj.toFixed(1)),
+    powerKmh: Number((3.6 * (safeSpeed + vTan)).toFixed(1)),
   };
 }
+
+/** Trust in a speed measured flat across the picture, when no flight could be fitted. */
+const FLAT_SPEED_CONFIDENCE = 0.4;
+/** How much faster than it crosses the picture a ball can be: more than any stroke across the table needs. */
+const MAX_SPEED_OVER_FLAT = 2.5;
 
 export function analyzeTrajectory(
   samples: BallFrameSample[],
   cal: CalibrationProfile,
   fps: number,
   source: ShotSource,
-  camera?: CameraModel
+  camera?: CameraModel,
+  afterBounce: BallFrameSample[] = []
 ): ShotTelemetry | null {
   if (samples.length < 2 || !cal.isValid) return null;
 
-  const speed = computeSpeedMetrics(samples, cal);
-  if (speed.speedMs <= 0.1) return null;
+  const flat = computeSpeedMetrics(samples, cal);
+  if (flat.speedMs <= 0.1) return null;
 
-  const spin = estimateSpinFromSamples(samples, fps, cal, camera);
-  const power = computePowerMetrics(speed.speedMs, spinIsReadable(spin.confidence) ? spin.spinRps : null);
+  const spin = estimateSpinFromSamples(samples, fps, cal, camera, afterBounce);
+  const readable = spinIsReadable(spin.confidence);
+  const fitted = camera ? fitFlight3D(samples, cal, camera, readable ? spin.omega : undefined) : null;
+  // Speed that is nearly all towards or away from the camera comes from a wavering size, not from a shot.
+  const flight = fitted && fitted.speedMs < MAX_SPEED_OVER_FLAT * flat.speedMs ? fitted : null;
+  const speed = flight
+    ? { ...flight, netClearanceCm: flight.netClearanceCm ?? flat.netClearanceCm }
+    : {
+        ...flat,
+        speedConfidence: FLAT_SPEED_CONFIDENCE,
+        speedQuality: 'low' as const,
+        speedAtNet: Boolean(cal.scaleFromBall),
+      };
+  const power = computePowerMetrics(speed.speedMs, readable ? spin.spinRps : null);
 
   return {
     id: `shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     timestampMs: Date.now(),
-    speedKmh: Number(speed.speedKmh.toFixed(1)),
-    speedMph: Number(speed.speedMph.toFixed(1)),
+    speedKmh: Number((speed.speedMs * 3.6).toFixed(1)),
+    speedMph: Number((speed.speedMs * 3.6 * KMH_TO_MPH).toFixed(1)),
     spinRps: Number(spin.spinRps.toFixed(1)),
     spinAxisDeg: Number(spin.spinAxisDeg.toFixed(1)),
     spinType: spin.spinType,
@@ -668,6 +718,10 @@ export function analyzeTrajectory(
     launchAngleDeg: Number(speed.launchAngleDeg.toFixed(1)),
     netClearanceCm: Number(speed.netClearanceCm.toFixed(1)),
     confidence: spin.confidence,
+    speedConfidence: Number(speed.speedConfidence.toFixed(2)),
+    speedQuality: speed.speedQuality,
+    speedAtNet: speed.speedAtNet,
+    powerKmh: power.powerKmh,
     fps,
     source,
   };

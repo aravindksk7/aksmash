@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findDots, measureEdge, type LumaImage } from '../../src/core/ballMeasure';
-import { crossRadius } from '../../src/core/ballPhysics';
+import { crossRadius } from '../../src/core/flight3d';
 import { scaleToBall } from '../../src/core/strokeAnalyzer';
 import type { BallFrameSample } from '../../src/core/types';
 import { realisticCalibration } from '../support/syntheticBall';

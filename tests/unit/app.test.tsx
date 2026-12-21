@@ -271,7 +271,7 @@ describe('App on a device', () => {
 
     await emit.stroke(stroke);
     expect(screen.getByTestId('live-status').textContent).toBe('Ball tracked');
-    expect(screen.getByTestId('live-result').textContent).toBe('75.6 km/h · 60.0 rps');
+    expect(screen.getByTestId('live-result').textContent).toBe('71.9 km/h · 60.0 rps');
     expect(device.sent).toHaveLength(1);
     expect(device.statuses).toContainEqual(expect.objectContaining({ trackingState: 'tracking' }));
   });
