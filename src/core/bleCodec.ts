@@ -1,4 +1,5 @@
-import type { RemoteCommand, SensorStatus, ShotKind, ShotTelemetry, SpinType } from './types';
+import { computePowerMetrics, spinIsReadable } from './ballPhysics';
+import type { RemoteCommand, SensorStatus, ShotKind, ShotTelemetry, SpeedQuality, SpinType } from './types';
 
 export const AKSMASH_SERVICE_UUID = 'A4530001-5A4B-4D53-4821-000000000001';
 export const AKSMASH_SHOT_CHAR_UUID = 'A4530002-5A4B-4D53-4821-000000000001';
@@ -65,6 +66,9 @@ export function computeCrc8(bytes: Uint8Array): number {
 const SHOT_KIND_TO_CODE: Record<ShotKind, number> = { unknown: 0, rally: 1, serve: 2 };
 const CODE_TO_SHOT_KIND: ShotKind[] = ['unknown', 'rally', 'serve'];
 
+/** By code. An app from before speeds were rated sends 0. */
+const SPEED_QUALITIES: Array<SpeedQuality | undefined> = [undefined, 'low', 'medium', 'high'];
+
 export function encodeShotPacket(shot: ShotTelemetry): Uint8Array {
   const buf = new ArrayBuffer(SHOT_PACKET_LENGTH);
   const view = new DataView(buf);
@@ -73,8 +77,14 @@ export function encodeShotPacket(shot: ShotTelemetry): Uint8Array {
   const spinCode = SPIN_TYPE_TO_CODE[shot.spinType] ?? 4;
 
   view.setUint8(0, SHOT_PACKET_VERSION);
-  // Bits 0-2 spin type, bits 3-4 serve or rally. Older readers mask off the upper bits.
-  view.setUint8(1, (spinCode & 0x07) | (SHOT_KIND_TO_CODE[shot.shotKind ?? 'unknown'] << 3));
+  // Bits 0-2 spin type, 3-4 serve or rally, 5-6 speed quality, 7 speed at the net. Older readers mask off the upper bits.
+  view.setUint8(
+    1,
+    (spinCode & 0x07) |
+      (SHOT_KIND_TO_CODE[shot.shotKind ?? 'unknown'] << 3) |
+      (SPEED_QUALITIES.indexOf(shot.speedQuality) << 5) |
+      (shot.speedAtNet ? 0x80 : 0)
+  );
   view.setUint16(2, clampInt(shot.speedKmh * 100, 0, 65535), false);
   view.setUint16(4, clampInt(shot.spinRps * 100, 0, 65535), false);
   view.setInt16(6, clampInt(shot.spinAxisDeg * 10, -1800, 1800), false);
@@ -149,18 +159,21 @@ export function decodeShotPacket(
     fps,
     source: 'native-ble',
     shotKind,
+    speedQuality: SPEED_QUALITIES[(flags >> 5) & 0x03],
+    speedAtNet: (flags & 0x80) !== 0,
+    powerKmh: computePowerMetrics(speedMs, spinIsReadable(confidence) ? spinRps : null).powerKmh,
   };
 }
 
 const STATUS_PACKET_LENGTH = 8;
 const TRACKING_STATES: SensorStatus['trackingState'][] = ['idle', 'searching', 'tracking', 'error'];
 
-/** version, flags (bit 0 capturing, bit 1 plain ball), tracking state, fps u16, shutter u16, crc8 */
+/** version, flags (bit 0 capturing, bit 1 plain ball, bit 2 flickering lights), tracking state, fps u16, shutter u16, crc8 */
 export function encodeSensorStatus(status: SensorStatus): Uint8Array {
   const out = new Uint8Array(STATUS_PACKET_LENGTH);
   const view = new DataView(out.buffer);
   out[0] = SHOT_PACKET_VERSION;
-  out[1] = (status.capturing ? 1 : 0) | (status.ballMarkingsMode === 'standard-plain' ? 2 : 0);
+  out[1] = (status.capturing ? 1 : 0) | (status.ballMarkingsMode === 'standard-plain' ? 2 : 0) | (status.flickerDetected ? 4 : 0);
   out[2] = TRACKING_STATES.indexOf(status.trackingState);
   view.setUint16(3, clampInt(status.actualFps, 0, 65535), false);
   view.setUint16(5, clampInt(status.shutterDenominator, 0, 65535), false);
@@ -179,6 +192,7 @@ export function decodeSensorStatus(bytes: Uint8Array): SensorStatus {
     shutterDenominator: view.getUint16(5, false),
     trackingState: TRACKING_STATES[bytes[2]] ?? 'error',
     ballMarkingsMode: (bytes[1] & 2) !== 0 ? 'standard-plain' : 'spinsight-dotted',
+    flickerDetected: (bytes[1] & 4) !== 0,
   };
 }
 

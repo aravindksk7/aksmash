@@ -136,6 +136,72 @@
         "when": "user runs synthetic pixel tracker and corrupts a BLE packet byte",
         "then": "accuracy error table renders and CRC-8 mismatch alert triggers"
       }
+    },
+    {
+      "testKey": "AKS-13",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/perspectiveSpin.test.ts",
+      "bdd": {
+        "given": "dotted-ball shots seen through a real lens, off center and tilted",
+        "when": "spin is solved with the camera's focal length and gravity",
+        "then": "spin is within 5% and its axis within 10 degrees"
+      }
+    },
+    {
+      "testKey": "AKS-15",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/ballMeasure.test.ts",
+      "bdd": {
+        "given": "blurred, dim and real ball pictures",
+        "when": "the edge and dots are measured",
+        "then": "the size ignores motion blur and both versions agree within 0.01 px"
+      }
+    },
+    {
+      "testKey": "AKS-16",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/flight3d.test.ts",
+      "bdd": {
+        "given": "flights at any depth, angle and tilt, and spin too fast for the frame rate",
+        "when": "the flight is fitted and the spin checked against its curve or bounce",
+        "then": "speed is within 3% and no fast spin is confidently shown backwards"
+      }
+    },
+    {
+      "testKey": "AKS-17",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/bleCodec.test.ts",
+      "bdd": {
+        "given": "shots and camera status with the new bits set or clear",
+        "when": "they are sent and read by new and older apps",
+        "then": "both packets keep their length and older apps still read the old fields"
+      }
+    },
+    {
+      "testKey": "AKS-18",
+      "type": "Automated",
+      "suite": "vitest",
+      "file": "tests/unit/app.test.tsx",
+      "bdd": {
+        "given": "a phone camera, an iPad display and the Lab",
+        "when": "shots and warnings arrive and options are chosen",
+        "then": "labels, badges and the kept power choice match them"
+      }
+    },
+    {
+      "testKey": "AKS-19",
+      "type": "Cucumber/Playwright",
+      "suite": "playwright",
+      "file": "tests/e2e/aksmash-accuracy.spec.ts",
+      "bdd": {
+        "given": "an emulated iPhone and iPad, and the Lab",
+        "when": "lights flicker, a shot is played and Lab flights are run through a real lens",
+        "then": "both devices agree, and Lab speed and spin errors stay under 5% and axis under 10 degrees"
+      }
     }
   ]
 }

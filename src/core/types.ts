@@ -148,6 +148,8 @@ export type SensorStatus = {
   shutterDenominator: number;
   trackingState: 'idle' | 'searching' | 'tracking' | 'error';
   ballMarkingsMode: BallMarkingsMode;
+  /** Whether the lights pulse, which makes the ball come and go between frames. */
+  flickerDetected?: boolean;
 };
 
 export type SessionStats = {

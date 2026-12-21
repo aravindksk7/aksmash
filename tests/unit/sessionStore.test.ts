@@ -93,6 +93,21 @@ describe('Session store, drill evaluator, export & voice callouts (AKS-6)', () =
     expect(parsed.stats.maxSpeedKmh).toBe(90);
   });
 
+  it('exports how good each speed is, where it was taken, and power in km/h', () => {
+    const rated = { ...shots[0], speedQuality: 'high' as const, speedAtNet: true, speedConfidence: 0.91, powerKmh: 110.7 };
+    const [header, first, old] = exportSessionCsv([rated, shots[1]]).split('\n').map((l) => l.split(','));
+    const column = (row: string[], name: string) => row[header.indexOf(name)];
+    expect(['speedQuality', 'speedAtNet', 'speedConfidence', 'powerKmh'].map((n) => column(first, n))).toEqual(['high', 'true', '0.91', '110.7']);
+    // Shots saved by an older version: blank where nothing is known, but power can still be worked out.
+    expect(['speedQuality', 'speedAtNet', 'speedConfidence'].map((n) => column(old, n))).toEqual(['', '', '']);
+    expect(Number(column(old, 'powerKmh'))).toBeCloseTo(90 + 3.6 * 2 * Math.PI * 50 * 0.02, 1);
+    expect(old).toHaveLength(header.length);
+
+    const [a, b] = JSON.parse(exportSessionJson([rated, shots[1]])).shots;
+    expect(a).toMatchObject({ speedQuality: 'high', speedAtNet: true, powerKmh: 110.7 });
+    expect(b.powerKmh).toBeCloseTo(112.6, 1);
+  });
+
   it('formats crisp spoken audio callouts in km/h and mph', () => {
     expect(formatVoiceCallout(shots[0], 'kmh')).toContain('70 kilometers per hour');
     expect(formatVoiceCallout(shots[0], 'kmh')).toContain('90 revs');

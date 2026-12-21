@@ -91,6 +91,7 @@ export default function App() {
     shutterDenominator: cameraConfig.shutterDenominator,
     trackingState,
     ballMarkingsMode: cameraConfig.ballMarkingsMode,
+    flickerDetected: captureStats?.flickerDetected ?? false,
   };
 
   const transportRef = useRef<BleTransport | null>(null);
@@ -304,7 +305,7 @@ export default function App() {
   useEffect(() => {
     if (bleState !== 'connected' || !isCameraDevice) return;
     void attempt(transportRef.current?.broadcastStatus(latest.current.status));
-  }, [attempt, bleState, isCameraDevice, cameraMode, trackingState, actualFps, shutterDenominator, ballMarkingsMode]);
+  }, [attempt, bleState, isCameraDevice, cameraMode, trackingState, actualFps, shutterDenominator, ballMarkingsMode, status.flickerDetected]);
 
   const handleSetUpWithBall = async () => {
     setNotice(null);

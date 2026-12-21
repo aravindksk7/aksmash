@@ -19,6 +19,7 @@ import {
   exportSessionCsv,
   exportSessionJson,
   hasSpinReading,
+  powerKmhOf,
 } from '../core/sessionStore';
 import { generateSimulatedShot, type ShotPreset } from '../core/ballSimulator';
 import type {
@@ -32,7 +33,14 @@ import type {
 } from '../core/types';
 import { exportTextFile } from '../native/exportFile';
 import type { DiscoveredBleDevice } from '../native/aksmashBridge';
+import { loadJson, saveJson } from '../core/storage';
+import { SPEED_QUALITY } from './speedQuality';
 import { SpinAxisDial } from './SpinAxisDial';
+
+type PowerUnit = 'index' | 'kmh';
+const POWER_UNIT_KEY = 'aksmash.powerUnit';
+const POWER_UNITS: Array<[PowerUnit, string]> = [['index', 'Index'], ['kmh', 'km/h']];
+const isPowerUnit = (v: unknown): v is PowerUnit => POWER_UNITS.some(([id]) => id === v);
 
 type DisplayViewProps = {
   shots: ShotTelemetry[];
@@ -84,6 +92,12 @@ export function DisplayView({
   streak,
 }: DisplayViewProps) {
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [powerUnit, setPowerUnit] = useState<PowerUnit>(() => loadJson(POWER_UNIT_KEY, isPowerUnit, 'index'));
+  const choosePowerUnit = (unit: PowerUnit) => {
+    setPowerUnit(unit);
+    saveJson(POWER_UNIT_KEY, unit);
+  };
+  const powerOf = (shot: ShotTelemetry) => (powerUnit === 'kmh' ? powerKmhOf(shot) : shot.powerScore).toFixed(1);
 
   const stats = useMemo(() => computeSessionStats(shots), [shots]);
   const drillEval = useMemo(
@@ -187,6 +201,15 @@ export function DisplayView({
             </span>
           )}
 
+          {cameraStatus?.flickerDetected && (
+            <span
+              data-testid="camera-flicker"
+              className="rounded-full bg-[#FF9500]/15 px-2.5 py-1 text-[13px] font-semibold text-[#8A4B00]"
+            >
+              Lights flicker: spin is harder to read
+            </span>
+          )}
+
           {bleErrors > 0 && (
             <span className="rounded-full bg-[#FF3B30]/15 px-2.5 py-1 text-[13px] font-semibold text-[#D70015]">
               CRC Drops: {bleErrors}
@@ -247,8 +270,21 @@ export function DisplayView({
           data-testid="hero-speed-card"
         >
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold uppercase tracking-wide text-white">Speed</span>
-            <span className="text-[13px] font-medium text-white">{unitLabel}</span>
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-white" data-testid="hero-speed-label">
+              {latestShot?.speedAtNet ? 'Speed at net' : 'Speed'}
+            </span>
+            <span className="flex items-center gap-2 text-[13px] font-medium text-white">
+              {latestShot?.speedQuality && (
+                <span
+                  data-testid="speed-quality"
+                  aria-label={`Speed quality: ${SPEED_QUALITY[latestShot.speedQuality].label}`}
+                  className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${SPEED_QUALITY[latestShot.speedQuality].pill}`}
+                >
+                  {SPEED_QUALITY[latestShot.speedQuality].label}
+                </span>
+              )}
+              {unitLabel}
+            </span>
           </div>
           <div className="font-display tabular-nums my-2 overflow-hidden text-ellipsis text-[clamp(2.75rem,22cqi,5.5rem)] font-bold leading-none tracking-tight" data-testid="hero-speed-value">
             {latestShot ? displaySpeed.toFixed(1) : '--'}
@@ -285,7 +321,7 @@ export function DisplayView({
           data-testid="hero-power-card"
         >
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold uppercase tracking-wide text-white">Power Index</span>
+            <span className="text-[13px] font-semibold uppercase tracking-wide text-white">Power</span>
             {latestShot && !spinKnown ? (
               <span className="text-[13px] font-medium text-white">Speed only</span>
             ) : (
@@ -293,7 +329,24 @@ export function DisplayView({
             )}
           </div>
           <div className="font-display tabular-nums my-2 overflow-hidden text-ellipsis text-[clamp(2.75rem,22cqi,5.5rem)] font-bold leading-none tracking-tight" data-testid="hero-power-value">
-            {latestShot ? latestShot.powerScore.toFixed(1) : '--'}
+            {latestShot ? powerOf(latestShot) : '--'}
+          </div>
+          <div role="radiogroup" aria-label="Show power as" className="mb-3 flex rounded-[10px] bg-black/20 p-0.5">
+            {POWER_UNITS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={powerUnit === id}
+                data-testid={`power-unit-${id}`}
+                onClick={() => choosePowerUnit(id)}
+                className={`min-h-[44px] flex-1 cursor-pointer rounded-[8px] text-[13px] font-semibold transition focus-visible:outline-2 focus-visible:outline-white ${
+                  powerUnit === id ? 'bg-white text-[#8A3B00]' : 'text-white hover:bg-white/10'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
           <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white tabular-nums">
             <span>Spin Eff: <strong className="font-semibold text-white">{spinKnown ? latestShot.spinEffect.toFixed(0) : '--'}</strong></span>
@@ -477,7 +530,7 @@ export function DisplayView({
                 <th className="py-2 pr-3 font-normal">Speed ({unitLabel})</th>
                 <th className="py-2 pr-3 font-normal">Spin (rps)</th>
                 <th className="py-2 pr-3 font-normal">Type / Axis</th>
-                <th className="py-2 pr-3 font-normal">Power</th>
+                <th className="py-2 pr-3 font-normal">Power{powerUnit === 'kmh' ? ' (km/h)' : ''}</th>
                 <th className="py-2 pr-3 font-normal">Net Clear</th>
                 <th className="py-2 font-normal">Source</th>
               </tr>
@@ -498,6 +551,11 @@ export function DisplayView({
                     </td>
                     <td className="py-2 pr-3 font-semibold text-[var(--color-text-primary)]">
                       {(speedUnit === 'kmh' ? shot.speedKmh : shot.speedMph).toFixed(1)}
+                      {(shot.speedQuality || shot.speedAtNet) && (
+                        <span className="ml-1.5 text-[12px] font-normal text-[var(--color-text-secondary)]">
+                          {[shot.speedQuality && SPEED_QUALITY[shot.speedQuality].label, shot.speedAtNet && 'at net'].filter(Boolean).join(', ')}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2 pr-3 font-semibold text-[#007AFF]">{hasSpinReading(shot) ? shot.spinRps.toFixed(1) : '--'}</td>
                     <td className="py-2 pr-3 capitalize text-[var(--color-text-primary)]">
@@ -509,7 +567,7 @@ export function DisplayView({
                         'Not measured'
                       )}
                     </td>
-                    <td className="py-2 pr-3 font-semibold text-[#C76E00]">{shot.powerScore.toFixed(1)}</td>
+                    <td className="py-2 pr-3 font-semibold text-[#C76E00]">{powerOf(shot)}</td>
                     <td className="py-2 pr-3 text-[var(--color-text-secondary)]">{shot.netClearanceCm === 0 ? '--' : `${shot.netClearanceCm.toFixed(1)} cm`}</td>
                     <td className="py-2 text-[13px] text-[var(--color-text-secondary)]">{shot.source}</td>
                   </tr>

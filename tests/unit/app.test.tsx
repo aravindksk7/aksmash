@@ -276,6 +276,87 @@ describe('App on a device', () => {
     expect(device.statuses).toContainEqual(expect.objectContaining({ trackingState: 'tracking' }));
   });
 
+  it('warns about flickering lights on the phone and tells the iPad', async () => {
+    render(<App />);
+    open('camera');
+    await emit.state('connected');
+    await emit.command('START_CAPTURE');
+    const stats = (flickerDetected: boolean) =>
+      act(async () => device.on.captureStats({ measuredFps: 240, iso: 800, tooDark: false, flickerDetected } as never));
+    await stats(false);
+    expect(screen.queryByTestId('flicker-warning')).toBeNull();
+    await stats(true);
+    expect(screen.getByTestId('flicker-warning').textContent).toMatch(/flicker/i);
+    expect(device.statuses.at(-1)).toMatchObject({ flickerDetected: true });
+    await stats(false);
+    expect(screen.queryByTestId('flicker-warning')).toBeNull();
+    expect(device.statuses.at(-1)).toMatchObject({ flickerDetected: false });
+  });
+
+  it('says how good a speed is on the phone, and where the lens data came from', async () => {
+    const saved = JSON.parse(localStorage.getItem('aksmash.camera')!);
+    localStorage.setItem('aksmash.camera', JSON.stringify({ ...saved, ballSetup: { ...saved.ballSetup, lensSource: 'calibrated' } }));
+    render(<App />);
+    open('camera');
+    expect(screen.getByTestId('lens-source').textContent).toBe('Calibrated intrinsics');
+    await emit.command('START_CAPTURE');
+    await emit.stroke(stroke);
+    expect(screen.getByTestId('live-speed-quality').textContent).toMatch(/^Speed: (High|Fair)$/);
+    cleanup();
+    localStorage.setItem('aksmash.camera', JSON.stringify(saved));
+    render(<App />);
+    open('camera');
+    expect(screen.getByTestId('lens-source').textContent).toBe('FoV estimate');
+  });
+
+  it('labels the speed by where it was taken and how good it is', async () => {
+    render(<App />);
+    open('display');
+    const shot = generateSimulatedShot('topspin-loop');
+    await emit.shot({ ...shot, id: 'net', speedAtNet: true, speedQuality: 'medium' });
+    expect(screen.getByTestId('hero-speed-label').textContent).toBe('Speed at net');
+    expect(screen.getByTestId('speed-quality').textContent).toBe('Fair');
+    await emit.shot({ ...shot, id: 'old', speedAtNet: false, speedQuality: undefined });
+    expect(screen.getByTestId('hero-speed-label').textContent).toBe('Speed');
+    expect(screen.queryByTestId('speed-quality')).toBeNull();
+  });
+
+  it('switches power between index and km/h, and remembers the choice', async () => {
+    render(<App />);
+    open('display');
+    await emit.shot({ ...generateSimulatedShot('topspin-loop'), powerScore: 61.2, powerKmh: 98.7 });
+    expect(screen.getByTestId('hero-power-value').textContent).toBe('61.2');
+    fireEvent.click(screen.getByTestId('power-unit-kmh'));
+    expect(screen.getByTestId('hero-power-value').textContent).toBe('98.7');
+    expect(screen.getByTestId('power-unit-kmh').getAttribute('aria-checked')).toBe('true');
+    cleanup();
+    render(<App />);
+    open('display');
+    expect(screen.getByTestId('hero-power-value').textContent).toBe('98.7');
+  });
+
+  it('shows the phone\'s flicker warning on the iPad', async () => {
+    render(<App />);
+    open('display');
+    const status: SensorStatus = { capturing: true, actualFps: 240, shutterDenominator: 2000, trackingState: 'searching', ballMarkingsMode: 'spinsight-dotted' };
+    await emit.status({ ...status, flickerDetected: true });
+    expect(screen.getByTestId('camera-flicker').textContent).toMatch(/flicker/i);
+    await emit.status({ ...status, flickerDetected: false });
+    expect(screen.queryByTestId('camera-flicker')).toBeNull();
+  });
+
+  it('offers a real lens, ball pattern, shot angle and depth in the Lab', () => {
+    render(<App />);
+    open('lab');
+    const options = (id: string) => [...(screen.getByTestId(id) as HTMLSelectElement).options].map((o) => o.textContent);
+    expect(options('lab-camera-mode')).toEqual(['Pinhole Net 0.75 m', 'Pinhole Whole Table 2.4 m', 'Orthographic']);
+    expect(options('lab-ball-pattern')).toEqual(['Irregular', 'Spiral']);
+    const range = (id: string) => ['min', 'max'].map((a) => screen.getByTestId(id).getAttribute(a));
+    expect(range('lab-cross-court')).toEqual(['0', '30']);
+    fireEvent.change(screen.getByTestId('lab-camera-mode'), { target: { value: 'table' } });
+    expect(range('lab-depth-offset')).toEqual(['-0.6', '0.75']);
+  });
+
   it('says why something it tracked was not a shot', async () => {
     render(<App />);
     open('camera');

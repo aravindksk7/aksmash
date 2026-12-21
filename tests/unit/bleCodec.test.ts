@@ -114,10 +114,47 @@ describe('20-byte BLE binary packet codec (AKS-4)', () => {
       shutterDenominator: 4000,
       trackingState: 'tracking',
       ballMarkingsMode: 'standard-plain',
+      flickerDetected: true,
     };
     const packet = encodeSensorStatus(status);
     expect(decodeSensorStatus(packet)).toEqual(status);
     packet[3] ^= 0xff;
     expect(() => decodeSensorStatus(packet)).toThrow(/CRC/i);
+  });
+
+  it.each([undefined, 'low', 'medium', 'high'] as const)('carries speed quality %s and where the speed was taken', (speedQuality) => {
+    for (const speedAtNet of [true, false]) {
+      const packet = encodeShotPacket({ ...sampleShot, spinType: 'no-spin', shotKind: 'serve', speedQuality, speedAtNet });
+      expect(packet).toHaveLength(20);
+      expect(packet[19]).toBe(computeCrc8(packet.subarray(0, 19)));
+      expect(decodeShotPacket(packet)).toMatchObject({ spinType: 'no-spin', shotKind: 'serve', speedAtNet });
+      expect(decodeShotPacket(packet).speedQuality).toBe(speedQuality);
+      // As an app from before these bits reads it.
+      expect([packet[1] & 0x07, (packet[1] >> 3) & 0x03]).toEqual([4, 2]);
+    }
+  });
+
+  it('keeps the old status bits where older apps look for them', () => {
+    const packet = encodeSensorStatus({
+      capturing: true, actualFps: 240, shutterDenominator: 2000, trackingState: 'searching', ballMarkingsMode: 'standard-plain', flickerDetected: true,
+    });
+    expect(packet).toHaveLength(8);
+    expect(packet[1]).toBe(0b111);
+  });
+
+  it('reads packets from an older app as unrated, not at the net and without flicker', () => {
+    const shot = encodeShotPacket({ ...sampleShot, shotKind: 'rally' });
+    expect(shot[1]).toBe(1 << 3);
+    expect(decodeShotPacket(shot).speedQuality).toBeUndefined();
+    expect(decodeShotPacket(shot).speedAtNet).toBe(false);
+    const status = encodeSensorStatus({ capturing: true, actualFps: 240, shutterDenominator: 2000, trackingState: 'idle', ballMarkingsMode: 'spinsight-dotted' });
+    expect(status[1]).toBe(1);
+    expect(decodeSensorStatus(status).flickerDetected).toBe(false);
+  });
+
+  it('works out power in km/h on arrival, without spin that was not readable', () => {
+    const shot = { ...sampleShot, speedKmh: 50.4, spinRps: 60 };
+    expect(decodeShotPacket(encodeShotPacket({ ...shot, confidence: 0.9 })).powerKmh).toBeCloseTo(77.5, 0);
+    expect(decodeShotPacket(encodeShotPacket({ ...shot, confidence: 0.5 })).powerKmh).toBeCloseTo(50.4, 1);
   });
 });

@@ -21,6 +21,7 @@ import type {
   ShotTelemetry,
 } from '../core/types';
 import type { CaptureStats } from '../native/aksmashBridge';
+import { SPEED_QUALITY } from './speedQuality';
 
 export type CameraMode = 'off' | 'preview' | 'capturing';
 
@@ -421,6 +422,14 @@ export function CameraView({
                       }`}
                   </span>
                 )}
+                {capturing && !missReason && liveShot?.speedQuality && (
+                  <span
+                    className={`rounded-[10px] px-3 py-1.5 text-xs ${SPEED_QUALITY[liveShot.speedQuality].pill}`}
+                    data-testid="live-speed-quality"
+                  >
+                    Speed: {SPEED_QUALITY[liveShot.speedQuality].label}
+                  </span>
+                )}
                 {captureStats && (
                   <span className="rounded-[10px] bg-black/65 px-3 py-1.5 text-xs text-white/85 tabular-nums backdrop-blur-sm" data-testid="live-stats">
                     {captureStats.measuredFps} fps · ISO {captureStats.iso}
@@ -475,12 +484,26 @@ export function CameraView({
                 </p>
               </>
             )}
+            {setupShown && ballSetup && (
+              <span
+                data-testid="lens-source"
+                className="rounded-full bg-[var(--color-fill-secondary)] px-2.5 py-1 text-[13px] font-medium text-[var(--color-text-secondary)]"
+              >
+                {ballSetup.lensSource === 'calibrated' ? 'Calibrated intrinsics' : 'FoV estimate'}
+              </span>
+            )}
             {!atNet && (
               <span className="ml-auto text-[13px] text-[var(--color-text-secondary)] tabular-nums phone-landscape:ml-0" data-testid="calibration-metrics">
                 Tilt: {((cal.tiltAngleRad * 180) / Math.PI).toFixed(1)}° · Ball r: {cal.ballRadiusPx.toFixed(1)} px
               </span>
             )}
           </div>
+
+          {captureStats?.flickerDetected && (
+            <div role="status" data-testid="flicker-warning" className="col-span-full rounded-[10px] bg-[#FF9500]/12 p-2.5 text-[13px] font-semibold text-[#8A4B00]">
+              The lights flicker, so the ball dims in some frames and spin is harder to read. Use other lights or daylight.
+            </div>
+          )}
 
           {isNative && portrait && (
             <div className="rounded-[10px] bg-[#FF9500]/12 p-2.5 text-[13px] text-[#C76E00]">
@@ -540,8 +563,8 @@ export function CameraView({
               data-testid="camera-ball-mode-select"
               className={SELECT_CLASS}
             >
-              <option value="spinsight-dotted">Spinsight Dotted (Speed + Spin)</option>
-              <option value="standard-plain">Standard Plain (Speed Only)</option>
+              <option value="spinsight-dotted">Any Dotted Ball (Speed + Spin)</option>
+              <option value="standard-plain">Plain Ball (Speed Only)</option>
             </select>
           </label>
 

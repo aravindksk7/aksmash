@@ -1,8 +1,8 @@
 import { aeroAcceleration, magnusAcceleration } from './aerodynamics';
 import { computePowerMetrics } from './ballPhysics';
-import { ITTF_BALL_RADIUS_M } from './calibration';
+import { ITTF_BALL_RADIUS_M, ITTF_NET_HEIGHT_M } from './calibration';
 import { defaultIntrinsics, directionToCamera, surfacePoint } from './cameraGeometry';
-import type { BallFrameSample, CalibrationProfile, CameraIntrinsics, ShotTelemetry, SpinType } from './types';
+import type { BallFrameSample, CalibrationProfile, CameraIntrinsics, Point2D, ShotTelemetry, SpinType } from './types';
 
 type Vec3 = [number, number, number];
 
@@ -68,6 +68,58 @@ function spiralDots(): Vec3[] {
   return dots;
 }
 
+/** One frame: a dotted white ball on a dark backdrop, `dots` turned as they are now, seen through `lens`. */
+function drawBall(width: number, height: number, center: Point2D, ballRadiusPx: number, dots: Vec3[], lens: CameraIntrinsics): Uint8ClampedArray<ArrayBuffer> {
+  const dotCos = Math.cos(Math.max(2.6 / ballRadiusPx, 0.125));
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  // Dark club arena backdrop (#0D1322)
+  for (let i = 0; i < width * height; i++) {
+    const idx = i * 4;
+    rgba[idx] = 13;
+    rgba[idx + 1] = 19;
+    rgba[idx + 2] = 34;
+    rgba[idx + 3] = 255;
+  }
+
+  // Rasterize ball disc + interior dots
+  // Towards the edge of the picture a lens stretches the ball outwards.
+  const reach = ballRadiusPx * 1.25 + 2;
+  const minX = Math.max(0, Math.floor(center.x - reach));
+  const maxX = Math.min(width - 1, Math.ceil(center.x + reach));
+  const minY = Math.max(0, Math.floor(center.y - reach));
+  const maxY = Math.min(height - 1, Math.ceil(center.y + reach));
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const p = surfacePoint({ x, y }, center, ballRadiusPx, lens);
+      if (p) {
+        // Crisp bright white table tennis ball with subtle sphere shading
+        const shade = Math.round(215 + 40 * Math.max(0, p[2]));
+        let r = shade;
+        let g = shade;
+        let b = shade;
+
+        // Check dark Spinsight dot occlusion
+        for (const d of dots) {
+          if (p[0] * d[0] + p[1] * d[1] + p[2] * d[2] >= dotCos) {
+            r = 14;
+            g = 18;
+            b = 26;
+            break;
+          }
+        }
+
+        const idx = (y * width + x) * 4;
+        rgba[idx] = r;
+        rgba[idx + 1] = g;
+        rgba[idx + 2] = b;
+        rgba[idx + 3] = 255;
+      }
+    }
+  }
+  return rgba;
+}
+
 export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
   frames: SyntheticFrame[];
   groundTruth: { speedKmh: number; spinRps: number; spinAxisDeg: number; fps: number };
@@ -97,7 +149,6 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
   const startY = Math.min(cal.tableYpx - ballRadiusPx - 20, height * 0.52);
 
   const frames: SyntheticFrame[] = [];
-  const dotCos = Math.cos(Math.max(2.6 / ballRadiusPx, 0.125));
   const lens = defaultIntrinsics(width, height);
 
   for (let f = 0; f < frameCount; f++) {
@@ -107,54 +158,8 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
     const cy = startY + vyPx * tSec + 0.5 * ayPx * tSec * tSec;
     const angle = 2 * Math.PI * spinRps * tSec;
 
-    const rgba = new Uint8ClampedArray(width * height * 4);
-    // Dark club arena backdrop (#0D1322)
-    for (let i = 0; i < width * height; i++) {
-      const idx = i * 4;
-      rgba[idx] = 13;
-      rgba[idx + 1] = 19;
-      rgba[idx + 2] = 34;
-      rgba[idx + 3] = 255;
-    }
-
     const turned = dots3D.map((d) => rotateVec(d, spinAxis, angle));
-
-    // Rasterize ball disc + interior dots
-    // Towards the edge of the picture a lens stretches the ball outwards.
-    const reach = ballRadiusPx * 1.25 + 2;
-    const minX = Math.max(0, Math.floor(cx - reach));
-    const maxX = Math.min(width - 1, Math.ceil(cx + reach));
-    const minY = Math.max(0, Math.floor(cy - reach));
-    const maxY = Math.min(height - 1, Math.ceil(cy + reach));
-
-    for (let y = minY; y <= maxY; y++) {
-      for (let x = minX; x <= maxX; x++) {
-        const p = surfacePoint({ x, y }, { x: cx, y: cy }, ballRadiusPx, lens);
-        if (p) {
-          // Crisp bright white table tennis ball with subtle sphere shading
-          const shade = Math.round(215 + 40 * Math.max(0, p[2]));
-          let r = shade;
-          let g = shade;
-          let b = shade;
-
-          // Check dark Spinsight dot occlusion
-          for (const d of turned) {
-            if (p[0] * d[0] + p[1] * d[1] + p[2] * d[2] >= dotCos) {
-              r = 14;
-              g = 18;
-              b = 26;
-              break;
-            }
-          }
-
-          const idx = (y * width + x) * 4;
-          rgba[idx] = r;
-          rgba[idx + 1] = g;
-          rgba[idx + 2] = b;
-          rgba[idx + 3] = 255;
-        }
-      }
-    }
+    const rgba = drawBall(width, height, { x: cx, y: cy }, ballRadiusPx, turned, lens);
 
     frames.push({
       rgba,
@@ -247,6 +252,8 @@ export function renderPinholeBallSamples(options: PinholeShotOptions): {
   groundTruth: { speedMs: number; spinRps: number; spinAxisDeg: number };
   /** Speed and climb at a moment of the flight. */
   at: (timestampMs: number) => { speedMs: number; climbDeg: number };
+  /** Where every dot points, in camera axes, whether or not it can be seen. */
+  dotsAt: (timestampMs: number) => Vec3[];
   /** Spin in camera axes, in rad/s. */
   omega: Vec3;
   /** Of gravity and lift at the middle of the flight, in m/s², up positive. */
@@ -298,6 +305,7 @@ export function renderPinholeBallSamples(options: PinholeShotOptions): {
   const startAngle = 2 * Math.PI * random();
   const dots = dotPattern(pattern).map((d) => rotateVec(d, startAxis, startAngle));
   const phase = random();
+  const turnedDots = (t: number) => dots.map((d) => toCamera(rotateVec(d, axis, 2 * Math.PI * spinRps * t)));
 
   const sampleAt = (i: number): BallFrameSample | null => {
     const t = (i + phase) / fps;
@@ -307,8 +315,7 @@ export function renderPinholeBallSamples(options: PinholeShotOptions): {
     const radiusPx = (k.fy * ITTF_BALL_RADIUS_M) / -c[2];
     if (center.x < radiusPx || center.x > width - radiusPx || center.y < radiusPx || center.y > height - radiusPx) return null;
     const facing = directionToCamera(center, k);
-    const seen = dots
-      .map((d) => toCamera(rotateVec(d, axis, 2 * Math.PI * spinRps * t)))
+    const seen = turnedDots(t)
       .filter((d) => d[0] * facing[0] + d[1] * facing[1] + d[2] * facing[2] > 0.3)
       .map((d) => {
         const p = project([c[0] + ITTF_BALL_RADIUS_M * d[0], c[1] + ITTF_BALL_RADIUS_M * d[1], c[2] + ITTF_BALL_RADIUS_M * d[2]]);
@@ -337,12 +344,72 @@ export function renderPinholeBallSamples(options: PinholeShotOptions): {
       const { v } = stateAt(timestampMs / 1000);
       return { speedMs: Math.hypot(...v), climbDeg: Math.atan2(v[1], Math.hypot(v[0], v[2])) / rad };
     },
+    dotsAt: (timestampMs) => turnedDots(timestampMs / 1000),
     omega: toCamera(omega),
     verticalAcceleration: airScale * magnusAcceleration(v0, omega)[1] - 9.81,
   };
 }
 
 export type ShotPreset = 'topspin-loop' | 'heavy-backspin' | 'sidespin-serve' | 'flat-smash' | 'random';
+
+/** Frames of each Lab flight: enough to measure, few enough to hold in memory. */
+const LAB_FRAMES = 12;
+/** Distance from the camera to the ball close up, and to the middle of the table. */
+const LAB_DISTANCE_M = { net: 0.75, table: 2.4 };
+
+export type PinholeFramesOptions = {
+  placement: 'net' | 'table';
+  speedMs: number;
+  spinRps: number;
+  spinAxisDeg: number;
+  crossCourtDeg?: number;
+  /** How much nearer than the middle of the table the ball flies. Close up the ball sets the distance itself. */
+  depthOffsetM?: number;
+  pattern?: DotPatternName;
+};
+
+/** Draws a flight as a lens at the net sees it, crossing the net half-way, with the calibration for it. */
+export function renderPinholeFrames(options: PinholeFramesOptions): { frames: SyntheticFrame[]; calibration: CalibrationProfile } {
+  const { placement, depthOffsetM = 0, ...shot } = options;
+  const [width, height] = [1920, 1080];
+  const lens = defaultIntrinsics(width, height);
+  const close = placement === 'net';
+  const flight = renderPinholeBallSamples({
+    ...shot,
+    distanceM: LAB_DISTANCE_M[placement] - (close ? 0 : depthOffsetM),
+    intrinsics: lens,
+    seed: 1,
+    noise: { dotPx: 0, centerPx: 0, radiusFrac: 0 },
+  });
+  const middle = flight.samples.findIndex((s) => s.timestampMs >= 0);
+  const start = Math.max(0, middle - LAB_FRAMES / 2);
+  const frames = flight.samples.slice(start, start + LAB_FRAMES).map((s) => ({
+    rgba: drawBall(width, height, { x: s.xPx, y: s.yPx }, s.radiusPx, flight.dotsAt(s.timestampMs), lens),
+    width,
+    height,
+    timestampMs: s.timestampMs,
+    centerX: s.xPx,
+    centerY: s.yPx,
+  }));
+  const pixelsPerMeter = lens.fx / LAB_DISTANCE_M[placement];
+  return {
+    frames,
+    calibration: {
+      pixelsPerMeter,
+      // The ball crosses 25 cm above the table.
+      tableYpx: height / 2 + 0.25 * pixelsPerMeter,
+      netXpx: width / 2,
+      netTopYpx: height / 2 + (0.25 - ITTF_NET_HEIGHT_M) * pixelsPerMeter,
+      tiltAngleRad: 0,
+      ballRadiusPx: ITTF_BALL_RADIUS_M * pixelsPerMeter,
+      frameWidth: width,
+      frameHeight: height,
+      isValid: true,
+      warnings: [],
+      ...(close && { scaleFromBall: true }),
+    },
+  };
+}
 
 export function generateSimulatedShot(preset: ShotPreset = 'topspin-loop'): ShotTelemetry {
   const jitter = (range: number) => (Math.random() * 2 - 1) * range;
@@ -412,6 +479,7 @@ export function generateSimulatedShot(preset: ShotPreset = 'topspin-loop'): Shot
     powerScore: power.powerScore,
     spinEffect: power.spinEffect,
     energyMj: power.energyMj,
+    powerKmh: power.powerKmh,
     launchAngleDeg: Number(launchAngleDeg.toFixed(1)),
     netClearanceCm: Number(netClearanceCm.toFixed(1)),
     confidence: Number((0.88 + Math.random() * 0.1).toFixed(2)),

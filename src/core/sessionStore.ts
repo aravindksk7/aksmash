@@ -1,4 +1,4 @@
-import { spinIsReadable } from './ballPhysics';
+import { computePowerMetrics, spinIsReadable } from './ballPhysics';
 import type { DrillEvaluation, DrillTarget, SessionStats, ShotTelemetry, SpeedUnit } from './types';
 
 /**
@@ -7,6 +7,11 @@ import type { DrillEvaluation, DrillTarget, SessionStats, ShotTelemetry, SpeedUn
  */
 export function hasSpinReading(shot: ShotTelemetry): boolean {
   return spinIsReadable(shot.confidence);
+}
+
+/** Power in km/h. Shots saved by an older version do not have it, but it follows from their speed and spin. */
+export function powerKmhOf(shot: ShotTelemetry): number {
+  return shot.powerKmh ?? computePowerMetrics(shot.speedKmh / 3.6, hasSpinReading(shot) ? shot.spinRps : null).powerKmh;
 }
 
 export function computeSessionStats(shots: ShotTelemetry[]): SessionStats {
@@ -134,6 +139,10 @@ export function exportSessionCsv(shots: ShotTelemetry[]): string {
     'fps',
     'source',
     'shotKind',
+    'speedQuality',
+    'speedAtNet',
+    'speedConfidence',
+    'powerKmh',
   ].join(',');
 
   const rows = shots.map((s) =>
@@ -154,6 +163,10 @@ export function exportSessionCsv(shots: ShotTelemetry[]): string {
       s.fps,
       s.source,
       s.shotKind ?? 'unknown',
+      s.speedQuality ?? '',
+      s.speedAtNet ?? '',
+      s.speedConfidence ?? '',
+      powerKmhOf(s),
     ].join(',')
   );
 
@@ -166,7 +179,7 @@ export function exportSessionJson(shots: ShotTelemetry[]): string {
       app: 'AKSmash',
       exportedAt: new Date().toISOString(),
       stats: computeSessionStats(shots),
-      shots,
+      shots: shots.map((s) => ({ ...s, powerKmh: powerKmhOf(s) })),
     },
     null,
     2

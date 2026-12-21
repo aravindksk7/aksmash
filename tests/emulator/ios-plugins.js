@@ -9,7 +9,7 @@ window.installIosEmulator = ({ role, strokes: tableStrokes, net }) => {
   };
 
   // --- Camera: draws the table the recorded strokes were filmed at, and replays those strokes.
-  const camera = { on: false, tracking: false, close: false, timer: 0 };
+  const camera = { on: false, tracking: false, close: false, flicker: false, timer: 0 };
   const picture = document.createElement('canvas');
   picture.width = 960;
   picture.height = 540;
@@ -58,7 +58,7 @@ window.installIosEmulator = ({ role, strokes: tableStrokes, net }) => {
   const hit = (index) => {
     if (!camera.on || !camera.tracking) return false;
     const { stroke } = strokes[index];
-    emit('AKSmashCamera', 'captureStats', { measuredFps: 240, iso: 1600, tooDark: false, flickerDetected: false });
+    emit('AKSmashCamera', 'captureStats', { measuredFps: 240, iso: 1600, tooDark: false, flickerDetected: camera.flicker });
     drawPicture(stroke.samples[Math.floor(stroke.samples.length / 2)]);
     emit('AKSmashCamera', 'sensorStatus', { trackingState: 'tracking' });
     setTimeout(() => {
@@ -222,6 +222,12 @@ window.installIosEmulator = ({ role, strokes: tableStrokes, net }) => {
     },
   };
 
+  const toggleFlicker = () => {
+    camera.flicker = !camera.flicker;
+    if (camera.on) emit('AKSmashCamera', 'captureStats', { measuredFps: 240, iso: 1600, tooDark: false, flickerDetected: camera.flicker });
+    return camera.flicker;
+  };
+
   let nextId = 1;
   window.CapacitorCustomPlatform = { name: 'ios', plugins: {} };
   window.Capacitor = {
@@ -244,7 +250,7 @@ window.installIosEmulator = ({ role, strokes: tableStrokes, net }) => {
       if (at >= 0) listeners.splice(at, 1);
     },
   };
-  window.iosEmulator = { hit, toggleBluetooth, files: {}, shared: [] };
+  window.iosEmulator = { hit, toggleBluetooth, toggleFlicker, files: {}, shared: [] };
   window.addEventListener('pagehide', () => send('gone'));
 
   // --- Control strip for what would happen outside the screen.
@@ -270,6 +276,7 @@ window.installIosEmulator = ({ role, strokes: tableStrokes, net }) => {
           note(hit(i) ? `Played ${s.name}` : 'Start capture first: the camera is not tracking.')
         )
       );
+      button('Lights: steady', (b) => (b.textContent = `Lights: ${toggleFlicker() ? 'flickering' : 'steady'}`));
       button('Phone call', () => {
         emit('AKSmashCamera', 'captureState', {
           state: 'interrupted',

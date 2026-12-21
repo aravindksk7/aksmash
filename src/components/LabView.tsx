@@ -10,10 +10,16 @@ import {
 import { computeCalibration } from '../core/calibration';
 import { analyzeVideo } from '../core/videoAnalyzer';
 import { hasSpinReading } from '../core/sessionStore';
-import { renderSyntheticBallSequence, generateSimulatedShot } from '../core/ballSimulator';
+import {
+  renderPinholeFrames,
+  renderSyntheticBallSequence,
+  generateSimulatedShot,
+  type DotPatternName,
+} from '../core/ballSimulator';
 import { processFrameSequence } from '../core/frameTracker';
 import { bytesToHex, decodeShotPacket, encodeShotPacket, hexToBytes } from '../core/bleCodec';
 import type { CalibrationProfile, ShotTelemetry } from '../core/types';
+import { SPEED_QUALITY } from './speedQuality';
 
 type LabViewProps = {
   /** The camera screen's calibration, also used for imported clips. */
@@ -28,12 +34,16 @@ const FRAME_H = 1080;
 const FIELD_CLASS =
   'min-h-[44px] rounded-[10px] border border-[var(--color-separator)] bg-white px-3 text-[15px] font-medium text-[var(--color-text-primary)]';
 
+type LabCamera = 'net' | 'table' | 'orthographic';
+
 type AccuracyRun = {
   truthSpeed: number;
   truthSpin: number;
   measured: ShotTelemetry;
   speedErrorPct: number;
   spinErrorPct: number;
+  truthAxis: number;
+  axisErrorDeg: number;
   framesAnalyzed: number;
 };
 
@@ -41,6 +51,11 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
   const [truthSpeed, setTruthSpeed] = useState(52);
   const [truthSpin, setTruthSpin] = useState(72);
   const [truthAxis, setTruthAxis] = useState(0);
+  const [labCamera, setLabCamera] = useState<LabCamera>('net');
+  const [ballPattern, setBallPattern] = useState<DotPatternName>('irregular');
+  const [crossCourt, setCrossCourt] = useState(0);
+  const [depthOffset, setDepthOffset] = useState(0);
+  const [runNote, setRunNote] = useState<string | null>(null);
   const [accuracy, setAccuracy] = useState<AccuracyRun | null>(null);
   const [videoNote, setVideoNote] = useState<string | null>(null);
   const [videoShot, setVideoShot] = useState<ShotTelemetry | null>(null);
@@ -57,8 +72,8 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const runSyntheticVerification = () => {
-    const cal = computeCalibration({
+  const renderFlat = () => {
+    const calibration = computeCalibration({
       leftEdge: { x: 154, y: 840 },
       netTop: { x: 960, y: 750 },
       rightEdge: { x: 1766, y: 840 },
@@ -66,7 +81,7 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
       frameHeight: FRAME_H,
     });
 
-    const seq = renderSyntheticBallSequence({
+    const { frames } = renderSyntheticBallSequence({
       width: FRAME_W,
       height: FRAME_H,
       speedKmh: truthSpeed,
@@ -74,23 +89,43 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
       spinAxisDeg: truthAxis,
       fps: 240,
       frameCount: 10,
-      ballRadiusPx: cal.ballRadiusPx,
-      cal,
+      ballRadiusPx: calibration.ballRadiusPx,
+      cal: calibration,
     });
+    return { frames, calibration };
+  };
+
+  const runSyntheticVerification = () => {
+    const { frames, calibration: cal } =
+      labCamera === 'orthographic'
+        ? renderFlat()
+        : renderPinholeFrames({
+            placement: labCamera,
+            speedMs: truthSpeed / 3.6,
+            spinRps: truthSpin,
+            spinAxisDeg: truthAxis,
+            crossCourtDeg: crossCourt,
+            depthOffsetM: depthOffset,
+            pattern: ballPattern,
+          });
 
     // Render middle frame preview onto canvas
     const canvas = previewCanvasRef.current;
-    if (canvas && seq.frames.length > 0) {
+    if (canvas && frames.length > 0) {
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        const mid = seq.frames[Math.floor(seq.frames.length / 2)];
+        const mid = frames[Math.floor(frames.length / 2)];
         const img = new ImageData(new Uint8ClampedArray(mid.rgba), mid.width, mid.height);
         ctx.putImageData(img, 0, 0);
       }
     }
 
-    const { samples, shot } = processFrameSequence(seq.frames, cal, 240, 'video-lab');
-    if (!shot) return;
+    const { samples, shot } = processFrameSequence(frames, cal, 240, 'video-lab');
+    setRunNote(shot ? null : 'The tracker found no flight with these settings.');
+    if (!shot) {
+      setAccuracy(null);
+      return;
+    }
 
     const speedErrorPct = Math.abs(((shot.speedKmh - truthSpeed) / Math.max(1, truthSpeed)) * 100);
     const spinErrorPct =
@@ -100,6 +135,8 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
       truthSpeed,
       truthSpin,
       measured: shot,
+      truthAxis,
+      axisErrorDeg: Number(Math.abs(((shot.spinAxisDeg - truthAxis + 540) % 360) - 180).toFixed(1)),
       speedErrorPct: Number(speedErrorPct.toFixed(1)),
       spinErrorPct: Number(spinErrorPct.toFixed(1)),
       framesAnalyzed: samples.length,
@@ -289,6 +326,60 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
             </label>
           </div>
 
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
+              <span>Camera mode</span>
+              <select value={labCamera} onChange={(e) => setLabCamera(e.target.value as LabCamera)} data-testid="lab-camera-mode" className={FIELD_CLASS}>
+                <option value="net">Pinhole Net 0.75 m</option>
+                <option value="table">Pinhole Whole Table 2.4 m</option>
+                <option value="orthographic">Orthographic</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
+              <span>Ball pattern</span>
+              <select
+                value={ballPattern}
+                disabled={labCamera === 'orthographic'}
+                onChange={(e) => setBallPattern(e.target.value as DotPatternName)}
+                data-testid="lab-ball-pattern"
+                className={`${FIELD_CLASS} disabled:opacity-50`}
+              >
+                <option value="irregular">Irregular</option>
+                <option value="spiral">Spiral</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
+              <span>Cross-court angle: {crossCourt}°</span>
+              <input
+                type="range"
+                min={0}
+                max={30}
+                step={5}
+                value={crossCourt}
+                disabled={labCamera === 'orthographic'}
+                onChange={(e) => setCrossCourt(Number(e.target.value))}
+                data-testid="lab-cross-court"
+                className="min-h-[44px] accent-[#FF9500] disabled:opacity-50"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--color-text-secondary)]">
+              <span>
+                {labCamera === 'net' ? 'Depth offset: whole table only' : `Depth offset: ${Math.abs(depthOffset).toFixed(2)} m ${depthOffset < 0 ? 'farther' : 'nearer'}`}
+              </span>
+              <input
+                type="range"
+                min={-0.6}
+                max={0.75}
+                step={0.05}
+                value={depthOffset}
+                disabled={labCamera !== 'table'}
+                onChange={(e) => setDepthOffset(Number(e.target.value))}
+                data-testid="lab-depth-offset"
+                className="min-h-[44px] accent-[#FF9500] disabled:opacity-50"
+              />
+            </label>
+          </div>
+
           <canvas
             ref={previewCanvasRef}
             width={FRAME_W}
@@ -319,6 +410,10 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
             )}
           </div>
 
+          {runNote && (
+            <p role="status" className="text-[13px] text-[#D70015]">{runNote}</p>
+          )}
+
           {accuracy && (
             <table className="w-full text-left text-[13px] tabular-nums" data-testid="lab-accuracy-table">
               <thead>
@@ -334,7 +429,7 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
                   <td className="py-1.5 text-[var(--color-text-secondary)]">Speed</td>
                   <td className="py-1.5 text-[var(--color-text-primary)]">{accuracy.truthSpeed.toFixed(1)} km/h</td>
                   <td className="py-1.5 font-semibold text-[#248A3D]">{accuracy.measured.speedKmh.toFixed(1)} km/h</td>
-                  <td className="py-1.5 font-semibold text-[#C76E00]">{accuracy.speedErrorPct}%</td>
+                  <td className="py-1.5 font-semibold text-[#C76E00]"><span data-testid="lab-speed-error">{accuracy.speedErrorPct}%</span></td>
                 </tr>
                 <tr>
                   <td className="py-1.5 text-[var(--color-text-secondary)]">Spin</td>
@@ -342,7 +437,21 @@ export function LabView({ calibration, onSendShotToDisplay }: LabViewProps) {
                   <td className="py-1.5 font-semibold text-[#007AFF]">
                     {accuracy.measured.spinRps.toFixed(1)} rps ({accuracy.measured.spinType})
                   </td>
-                  <td className="py-1.5 font-semibold text-[#C76E00]">{accuracy.spinErrorPct}%</td>
+                  <td className="py-1.5 font-semibold text-[#C76E00]"><span data-testid="lab-spin-error">{accuracy.spinErrorPct}%</span></td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 text-[var(--color-text-secondary)]">Spin axis</td>
+                  <td className="py-1.5 text-[var(--color-text-primary)]">{accuracy.truthAxis}°</td>
+                  <td className="py-1.5 font-semibold text-[#007AFF]">{accuracy.measured.spinAxisDeg.toFixed(1)}°</td>
+                  <td className="py-1.5 font-semibold text-[#C76E00]"><span data-testid="lab-axis-error">{accuracy.axisErrorDeg}°</span></td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 text-[var(--color-text-secondary)]">Shown to the player</td>
+                  <td className="py-1.5" />
+                  <td className="py-1.5 text-[var(--color-text-primary)]" colSpan={2} data-testid="lab-quality">
+                    Speed quality: {accuracy.measured.speedQuality ? SPEED_QUALITY[accuracy.measured.speedQuality].label : 'unrated'} · Spin{' '}
+                    {hasSpinReading(accuracy.measured) ? 'readable' : 'not readable'}
+                  </td>
                 </tr>
               </tbody>
             </table>
