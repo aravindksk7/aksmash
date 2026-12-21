@@ -105,7 +105,7 @@ export function analyzeNativeStroke(stroke: NativeStroke, calibration: Calibrati
   return { ...shot, shotKind: classifyShot(stroke.samples, bounces, scaled) };
 }
 
-/** Longest gap a flight is followed across, such as the ball passing behind the net. */
+/** Longest gap a flight is followed across, such as the ball passing behind the net. As maxJoinGapMs in BallTracker.swift. */
 const MAX_JOIN_GAP_MS = 150;
 
 /** Whether `next` is the same ball as `prev`: picked up again after a gap, or tracked twice at once. */
@@ -174,7 +174,7 @@ export class StrokeJoiner {
       this.pending = joinStrokes(this.pending, stroke);
       return [];
     }
-    if (!this.pending && this.reported && continuesFlight(this.reported, stroke)) {
+    if (this.reported && continuesFlight(this.reported, stroke)) {
       this.reported = joinStrokes(this.reported, stroke);
       return [];
     }

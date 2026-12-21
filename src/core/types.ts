@@ -132,6 +132,7 @@ export type SessionStats = {
 };
 
 export type DrillEvaluation = {
-  passed: boolean;
+  /** Null when the shot could not be checked: its spin was not readable and nothing else missed the target. */
+  passed: boolean | null;
   reasons: string[];
 };

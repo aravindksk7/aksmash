@@ -44,7 +44,7 @@ const isShotList = (v: unknown): v is ShotTelemetry[] =>
 
 const TRACKING_SHOWN_MS = 1200;
 /** How long a reported flight waits for a later piece of the same ball before it becomes a shot. */
-const JOIN_HOLD_MS = 300;
+const JOIN_HOLD_MS = 120;
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -124,7 +124,7 @@ export default function App() {
     const { drillTarget: target, voiceEnabled: speak, speedUnit: unit } = latest.current;
     if (target.enabled) {
       const evalRes = evaluateDrillTarget(shot, target);
-      setStreak((prev) => (evalRes.passed ? prev + 1 : 0));
+      if (evalRes.passed !== null) setStreak((prev) => (evalRes.passed ? prev + 1 : 0));
     }
 
     if (speak && 'speechSynthesis' in window) {
@@ -313,7 +313,7 @@ export default function App() {
     setSettingUp(true);
     const ballSetup = await attempt(AKSmashCameraService.setUpWithBall().then(ballSetupFrom));
     setSettingUp(false);
-    if (ballSetup) setCameraConfig((c) => ({ ...c, ballSetup }));
+    if (ballSetup) setCameraConfig((c) => ({ ...c, ballSetup: { ...ballSetup, placement: c.placement, measuredAt: Date.now() } }));
   };
 
   const handleStartAdvertising = () => {

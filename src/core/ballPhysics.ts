@@ -561,8 +561,8 @@ export function spinIsReadable(confidence: number): boolean {
 }
 
 /**
- * Pass null for the spin when it could not be read: the score then rests on speed alone, on the same
- * scale, rather than on a spin figure that is noise.
+ * Pass null for the spin when it could not be read: the score then counts only what the speed is worth in
+ * any score. It is the least the shot can have scored, so it never outranks a measured shot by default.
  */
 export function computePowerMetrics(
   speedMs: number,
@@ -588,7 +588,7 @@ export function computePowerMetrics(
 
   const speedPart = (speedKmh / PRO_SPEED_BENCHMARK_KMH) * 100;
   const powerScore = clamp(
-    spinRps === null ? speedPart : 0.58 * speedPart + 0.42 * (safeSpin / PRO_POWER_SPIN_REF_RPS) * 100,
+    0.58 * speedPart + 0.42 * (safeSpin / PRO_POWER_SPIN_REF_RPS) * 100,
     0,
     120
   );

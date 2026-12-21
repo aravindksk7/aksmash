@@ -97,11 +97,16 @@ export function evaluateDrillTarget(shot: ShotTelemetry, target: DrillTarget): D
   }
   const spinTargeted = target.minSpinRps > 0 || target.requiredSpinType !== 'any';
   if (spinTargeted && !hasSpinReading(shot)) {
-    reasons.push('Spin not readable, so the spin target cannot be checked');
-  } else if (shot.spinRps < target.minSpinRps) {
+    const tooSlow = reasons.length > 0;
+    return {
+      passed: tooSlow ? false : null,
+      reasons: [...reasons, 'Spin not readable, so the spin target cannot be checked'],
+    };
+  }
+  if (shot.spinRps < target.minSpinRps) {
     reasons.push(`Spin ${shot.spinRps.toFixed(1)} rps below target ${target.minSpinRps} rps`);
   }
-  if (target.requiredSpinType !== 'any' && hasSpinReading(shot) && shot.spinType !== target.requiredSpinType) {
+  if (target.requiredSpinType !== 'any' && shot.spinType !== target.requiredSpinType) {
     reasons.push(`Spin type ${shot.spinType} does not match target ${target.requiredSpinType}`);
   }
 

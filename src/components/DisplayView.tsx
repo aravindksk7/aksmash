@@ -286,13 +286,17 @@ export function DisplayView({
         >
           <div className="flex items-center justify-between">
             <span className="text-[13px] font-semibold uppercase tracking-wide text-white">Power Index</span>
-            <Zap className="h-4 w-4 text-white" aria-hidden="true" />
+            {latestShot && !spinKnown ? (
+              <span className="text-[13px] font-medium text-white">Speed only</span>
+            ) : (
+              <Zap className="h-4 w-4 text-white" aria-hidden="true" />
+            )}
           </div>
           <div className="font-display tabular-nums my-2 overflow-hidden text-ellipsis text-[clamp(2.75rem,22cqi,5.5rem)] font-bold leading-none tracking-tight" data-testid="hero-power-value">
             {latestShot ? latestShot.powerScore.toFixed(1) : '--'}
           </div>
           <div className="flex items-center justify-between border-t border-white/25 pt-3 text-[13px] text-white tabular-nums">
-            <span>Spin Eff: <strong className="font-semibold text-white">{latestShot ? latestShot.spinEffect.toFixed(0) : '--'}</strong></span>
+            <span>Spin Eff: <strong className="font-semibold text-white">{spinKnown ? latestShot.spinEffect.toFixed(0) : '--'}</strong></span>
             <span>Energy: <strong className="font-semibold text-white">{latestShot ? `${latestShot.energyMj.toFixed(0)} mJ` : '--'}</strong></span>
           </div>
         </article>
@@ -348,10 +352,14 @@ export function DisplayView({
                 <span
                   data-testid="drill-status-badge"
                   className={`rounded-full px-3 py-1 text-[13px] font-semibold ${
-                    drillEval.passed ? 'bg-[#34C759]/15 text-[#248A3D]' : 'bg-[#FF3B30]/15 text-[#D70015]'
+                    drillEval.passed === null
+                      ? 'bg-[var(--color-fill-secondary)] text-[var(--color-text-secondary)]'
+                      : drillEval.passed
+                        ? 'bg-[#34C759]/15 text-[#248A3D]'
+                        : 'bg-[#FF3B30]/15 text-[#D70015]'
                   }`}
                 >
-                  {drillEval.passed ? 'Target hit' : 'Miss'}
+                  {drillEval.passed === null ? 'Not checked' : drillEval.passed ? 'Target hit' : 'Miss'}
                 </span>
               )}
             </div>
@@ -404,7 +412,7 @@ export function DisplayView({
             </label>
           </div>
           {drillTarget.enabled && drillEval && !drillEval.passed && (
-            <p className="mt-2 text-[13px] text-[#D70015]">{drillEval.reasons.join(' · ')}</p>
+            <p className={`mt-2 text-[13px] ${drillEval.passed === null ? 'text-[var(--color-text-secondary)]' : 'text-[#D70015]'}`}>{drillEval.reasons.join(' · ')}</p>
           )}
         </div>
 

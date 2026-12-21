@@ -68,6 +68,12 @@ public final class BallTracker {
     /// Frames a flight is followed without a sighting: long enough to carry it behind the net or across a
     /// white line, where the ball cannot be told from its background.
     private let maxMissed = 10
+    /// Longest gap between two pieces of one flight. As MAX_JOIN_GAP_MS in src/core/strokeAnalyzer.ts,
+    /// where the pieces are joined.
+    private let maxJoinGapMs = 150.0
+    /// A ball that for this long hardly rises or falls, and moves slowly, is lying or rolling: in this
+    /// time a ball in flight falls at least 7 cm.
+    private let restMs = 250.0
     private let maxSpeedMs = 45.0
 
     // Slowly adapting backdrop on a coarse grid, 8-bit fixed point.
@@ -80,6 +86,8 @@ public final class BallTracker {
 
     /// Everything moving that could be the ball. Following them all keeps a sleeve from hiding the ball.
     private var tracks: [Track] = []
+    /// Finished flights, oldest first, kept back while more of the same ball may follow.
+    private var held: [[BallSample]] = []
 
     private struct Track {
         var samples: [BallSample]
@@ -96,6 +104,7 @@ public final class BallTracker {
 
     public func reset() {
         tracks.removeAll()
+        held.removeAll()
         background.removeAll()
         framesSeen = 0
     }
@@ -105,7 +114,9 @@ public final class BallTracker {
         framesSeen = min(framesSeen, 1)
     }
 
-    /// Returns the samples of a stroke once the ball has left, turned around or been seen long enough.
+    /// Returns the samples of a stroke once the ball has left, turned around, come to rest or been seen long
+    /// enough. A flight that was lost and picked up again gives its pieces one after the other, in
+    /// consecutive frames, once the last of them has ended.
     public func process(luma: UnsafePointer<UInt8>, width: Int, height: Int, bytesPerRow: Int, timestampMs: Double,
                         chroma: UnsafePointer<UInt8>? = nil, chromaBytesPerRow: Int = 0) -> [BallSample]? {
         guard let cal = calibration, cal.isValid, cal.frameWidth > 0 else { return nil }
@@ -389,19 +400,27 @@ public final class BallTracker {
         var window = [UInt8](repeating: 0, count: side * side)
         for y in 0..<side { for x in 0..<side where image.at(x0 + x, y0 + y) > threshold { window[y * side + x] = 1 } }
         var best: Candidate?
+        var bestIsBig = false
         components(&window, side, side) { pixels in
-            guard pixels.count >= 300 else { return }
+            guard pixels.count >= 100 else { return }
             var box = Box()
             for p in pixels { box.add(x0 + p % side, y0 + p / side, image.at(x0 + p % side, y0 + p / side)) }
             let aspect = Double(max(box.width, box.height)) / Double(min(box.width, box.height))
             let fill = Double(box.count) / (Double.pi / 4 * Double(box.width * box.height))
             let cut = box.minX == x0 || box.minY == y0 || box.maxX == x0 + side - 1 || box.maxY == y0 + side - 1
-            guard !cut, aspect <= 1.15, fill >= 0.7, fill <= 1.08 else { return }
+            let isBig = pixels.count >= 300
+            // Whole pixels make a small disc fill more of its box; a square fills 1.27.
+            guard !cut, aspect <= 1.15, fill >= 0.7, fill <= (isBig ? 1.08 : 1.15) else { return }
             let found = Candidate(
                 x: Double(box.minX + box.maxX) / 2, y: Double(box.minY + box.maxY) / 2,
                 radius: Double(box.width + box.height) / 4, minorRadius: Double(min(box.width, box.height)) / 2,
                 meanLuma: Double(box.sum) / Double(box.count), cost: aspect - 1 + abs(1 - fill))
-            if found.cost < best?.cost ?? .infinity { best = found }
+            // A ball across the table covers few pixels, but so does a round speck: settle for something
+            // small only when there is nothing bigger.
+            if isBig == bestIsBig ? found.cost < best?.cost ?? .infinity : isBig {
+                best = found
+                bestIsBig = isBig
+            }
         }
         guard let ball = best else { return nil }
         return BallSample(timestampMs: 0, xPx: ball.x, yPx: ball.y, radiusPx: ball.radius, minorRadiusPx: ball.minorRadius,
@@ -431,17 +450,16 @@ public final class BallTracker {
 
     // MARK: - Stroke segmentation
 
-    /// Extends every track with its nearest candidate and returns the first flight that just ended.
+    /// Extends every track with its nearest candidate and returns the next flight known to be complete.
     private func track(_ candidates: [Candidate], image: Luma, ppm: Double, timestampMs: Double) -> [BallSample]? {
         var free = candidates
-        var completed: [BallSample]?
         // Longest first, so an established flight gets its ball before a newcomer does.
         tracks.sort { $0.samples.count > $1.samples.count }
 
         for i in tracks.indices {
             guard let k = nearest(free, to: tracks[i], ppm: ppm, timestampMs: timestampMs) else {
                 tracks[i].missed += 1
-                if tracks[i].missed >= maxMissed { completed = completed ?? flight(tracks[i]) }
+                if tracks[i].missed >= maxMissed { finish(tracks[i]) }
                 continue
             }
             let ball = free.remove(at: k)
@@ -451,17 +469,20 @@ public final class BallTracker {
             if samples.count >= 4, let first = samples.first, let last = samples.last {
                 let heading = last.xPx - first.xPx, move = ball.x - last.xPx
                 if heading * move < 0 && abs(move) > ball.radius * 0.5 && abs(heading) > ball.radius * 2 {
-                    completed = completed ?? flight(tracks[i])  // the other player hit it back
+                    finish(tracks[i])  // the other player hit it back
                     tracks[i] = Track(samples: [])
                 }
             }
             tracks[i].samples.append(sample(ball, image, timestampMs))
 
-            if tracks[i].samples.count >= maxSamples {
-                if completed == nil, let stroke = flight(tracks[i]) {
-                    completed = stroke
-                    tracks[i].reported = true
-                }
+            if let rest = restStart(tracks[i].samples) {
+                var flown = tracks[i]
+                flown.samples.removeSubrange(rest...)
+                finish(flown)
+                // Start afresh, so that a ball picked up and played again counts as a new flight.
+                tracks[i] = Track(samples: [tracks[i].samples[tracks[i].samples.count - 1]])
+            } else if tracks[i].samples.count >= maxSamples {
+                if finish(tracks[i]) { tracks[i].reported = true }
                 // Keep following the same flight.
                 tracks[i].samples.removeFirst(tracks[i].samples.count - minSamples)
             }
@@ -471,7 +492,71 @@ public final class BallTracker {
         for ball in free.sorted(by: { $0.cost < $1.cost }).prefix(max(0, maxTracks - tracks.count)) {
             tracks.append(Track(samples: [sample(ball, image, timestampMs)]))
         }
-        return completed
+        return nextComplete(timestampMs)
+    }
+
+    @discardableResult
+    private func finish(_ track: Track) -> Bool {
+        guard let stroke = flight(track) else { return false }
+        held.append(stroke)
+        return true
+    }
+
+    /// Index of the first sample since which the ball has been lying or rolling, or nil if it is flying.
+    private func restStart(_ samples: [BallSample]) -> Int? {
+        guard let last = samples.last, let first = samples.first, last.timestampMs - first.timestampMs >= restMs else { return nil }
+        var i = samples.count - 1
+        var minX = last.xPx, maxX = last.xPx, minY = last.yPx, maxY = last.yPx
+        while i > 0 && last.timestampMs - samples[i].timestampMs < restMs {
+            i -= 1
+            minX = min(minX, samples[i].xPx); maxX = max(maxX, samples[i].xPx)
+            minY = min(minY, samples[i].yPx); maxY = max(maxY, samples[i].yPx)
+            // 1.5 radii are 3 cm; 25 radii in a quarter of a second are 2 m/s.
+            if maxY - minY > 1.5 * last.radiusPx || maxX - minX > 25 * last.radiusPx { return nil }
+        }
+        return i
+    }
+
+    /// The oldest held flight that nothing can be added to any more.
+    private func nextComplete(_ now: Double) -> [BallSample]? {
+        if held.isEmpty { return nil }
+        var waiting = held.map { stroke in
+            now - stroke[stroke.count - 1].timestampMs <= maxJoinGapMs || tracks.contains {
+                // A thing that has been around for a while without moving is not a flying ball.
+                !$0.reported && ($0.isMoving || $0.samples.count < 12) && BallTracker.mayContinue(stroke, $0.samples)
+            }
+        }
+        // A piece waits for the pieces after it, so that they are handed over together.
+        var changed = true
+        while changed {
+            changed = false
+            for i in held.indices where !waiting[i] {
+                if held.indices.contains(where: { $0 != i && waiting[$0] && BallTracker.mayContinue(held[i], held[$0]) }) {
+                    waiting[i] = true
+                    changed = true
+                }
+            }
+        }
+        guard let ready = waiting.firstIndex(of: false) else { return nil }
+        return held.remove(at: ready)
+    }
+
+    /// Whether `next` could be the same ball as `stroke`. Deliberately looser than continuesFlight in
+    /// src/core/strokeAnalyzer.ts, which decides: a wrong yes here only delays a shot.
+    private static func mayContinue(_ stroke: [BallSample], _ next: [BallSample]) -> Bool {
+        guard let last = stroke.last, let start = stroke.first, let first = next.first, let end = next.last else { return false }
+        let ratio = first.radiusPx / last.radiusPx
+        guard ratio > 0.55, ratio < 1.8 else { return false }
+        if first.timestampMs <= last.timestampMs {
+            // Seen at the same time: the same ball only if it was in the same place.
+            guard let i = stroke.firstIndex(where: { $0.timestampMs >= first.timestampMs }),
+                  let same = next.first(where: { $0.timestampMs >= stroke[i].timestampMs }) else { return false }
+            return hypot(stroke[i].xPx - same.xPx, stroke[i].yPx - same.yPx) <= 3 * last.radiusPx
+        }
+        guard first.timestampMs - last.timestampMs <= 150 else { return false }
+        // Sent back the other way is another shot.
+        let heading = last.xPx - start.xPx, move = end.xPx - first.xPx
+        return heading * move >= 0 || abs(move) <= last.radiusPx
     }
 
     private func sample(_ ball: Candidate, _ image: Luma, _ timestampMs: Double) -> BallSample {

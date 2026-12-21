@@ -289,7 +289,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
                 "pitchRad": asin(down),
             ])
         } else if search.framesLeft == 0 {
-            failBallSearch("No ball found in the circle. Rest it still on the table, clear of the white lines, and add light if it looks dark.")
+            failBallSearch("No ball found in the circle. Rest it still on the table, clear of the white lines. If it looks small, move the phone closer; if it looks dark, add light.")
         }
     }
 

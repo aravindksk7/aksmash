@@ -21,6 +21,9 @@ export type BallSetup = {
   distanceM?: number;
   /** Farthest the ball can be for its dots to be read. */
   dotRangeM?: number;
+  /** Where the phone stood, and when (Unix ms): a setup is only good for as long as the phone stays put. */
+  placement?: CameraPlacement;
+  measuredAt?: number;
 };
 
 export type CameraConfig = {
@@ -132,9 +135,19 @@ export function ballSetupAdvice(config: CameraConfig): BallSetupAdvice {
   };
 }
 
-/** Fills in settings added since the configuration was saved. */
-export function completeCameraConfig(saved: CameraConfig): CameraConfig {
-  return { ...DEFAULT_CAMERA_CONFIG, ...saved };
+/** iOS may reload the app in the middle of a session, so a saved ball setup survives that, but not much more. */
+const BALL_SETUP_KEPT_MS = 60 * 60 * 1000;
+
+/**
+ * Fills in settings added since the configuration was saved, and drops a ball setup that was measured in
+ * another placement or too long ago to trust that the phone has not moved.
+ */
+export function completeCameraConfig(saved: CameraConfig, now = Date.now()): CameraConfig {
+  const config = { ...DEFAULT_CAMERA_CONFIG, ...saved };
+  const setup = config.ballSetup;
+  const age = now - (setup?.measuredAt ?? -Infinity);
+  const holds = setup?.placement === config.placement && age >= 0 && age < BALL_SETUP_KEPT_MS;
+  return holds ? config : { ...config, ballSetup: null };
 }
 
 /** A resting ball gives the scale, and its lowest point the height of the table. */

@@ -82,7 +82,10 @@ describe('App on a device', () => {
       'aksmash.camera',
       JSON.stringify({
         ...DEFAULT_CAMERA_CONFIG,
-        ballSetup: { xPx: 320, yPx: 250, radiusPx: 6, pitchRad: 0, lensPosition: 0.55, dotsSeen: 6, distanceM: 1.2, dotRangeM: 2.2 },
+        ballSetup: {
+          xPx: 320, yPx: 250, radiusPx: 6, pitchRad: 0, lensPosition: 0.55, dotsSeen: 6, distanceM: 1.2, dotRangeM: 2.2,
+          placement: 'table', measuredAt: Date.now(),
+        },
       })
     );
     HTMLCanvasElement.prototype.getContext = (() => null) as never;
@@ -201,6 +204,22 @@ describe('App on a device', () => {
     open('display');
     await emit.shot({ ...generateSimulatedShot(), spinRps: 0, spinType: 'no-spin', confidence: 0 });
     expect(screen.getByTestId('hero-spin-value').textContent).toBe('--');
+  });
+
+  it('keeps the streak and claims no miss when the spin of a shot could not be read', async () => {
+    render(<App />);
+    open('display');
+    fireEvent.change(screen.getByTestId('drill-min-speed'), { target: { value: '10' } });
+    fireEvent.change(screen.getByTestId('drill-min-spin'), { target: { value: '10' } });
+    const good = { ...generateSimulatedShot('topspin-loop'), speedKmh: 60, spinRps: 60, confidence: 0.9 };
+    await emit.shot(good);
+    expect(screen.getByTestId('drill-streak-badge').textContent).toContain('1');
+    await emit.shot({ ...good, id: 'unread', confidence: 0.4 });
+    expect(screen.getByTestId('drill-status-badge').textContent).toBe('Not checked');
+    expect(screen.getByTestId('drill-streak-badge').textContent).toContain('1');
+    await emit.shot({ ...good, id: 'slow', speedKmh: 8, confidence: 0.4 });
+    expect(screen.getByTestId('drill-status-badge').textContent).toBe('Miss');
+    expect(screen.getByTestId('drill-streak-badge').textContent).toContain('0');
   });
 
   it('draws no spin axis from noise: a low-confidence reading shows as not readable', async () => {

@@ -9,7 +9,7 @@ import {
 } from '../../src/core/strokeAnalyzer';
 import { computePowerMetrics } from '../../src/core/ballPhysics';
 import { evaluateDrillTarget, hasSpinReading } from '../../src/core/sessionStore';
-import { ballSetupAdvice, ballSetupFrom, DEFAULT_CAMERA_CONFIG, needsBallSetup } from '../../src/core/cameraConfig';
+import { ballSetupAdvice, ballSetupFrom, completeCameraConfig, DEFAULT_CAMERA_CONFIG, needsBallSetup } from '../../src/core/cameraConfig';
 import { decodeShotPacket, encodeShotPacket } from '../../src/core/bleCodec';
 import { generateSimulatedShot } from '../../src/core/ballSimulator';
 import type { BallFrameSample, NativeStroke } from '../../src/core/types';
@@ -145,6 +145,16 @@ describe('one shot per ball', () => {
     expect(joiner.push(stroke(second))).toEqual([]);
     expect(joiner.flush()).toEqual([]);
   });
+
+  it('drops that late piece even when the next ball is already waiting', () => {
+    const next = stroke(flight({ x0: 300, y0: 600, vx: 8, frames: 40, startFrame: 360 }));
+    const joiner = new StrokeJoiner();
+    joiner.push(stroke(first));
+    joiner.flush();
+    joiner.push(next);
+    expect(joiner.push(stroke(second))).toEqual([]);
+    expect(joiner.flush()).toEqual([next]);
+  });
 });
 
 describe('spin that cannot be read', () => {
@@ -156,16 +166,24 @@ describe('spin that cannot be read', () => {
     expect(hasSpinReading({ ...shot, confidence: 0.75 })).toBe(true);
   });
 
-  it('leaves power to speed alone, on the same scale', () => {
-    const speedOnly = computePowerMetrics(10, null);
-    expect(speedOnly.powerScore).toBeCloseTo((36 / 110) * 100, 0);
-    expect(computePowerMetrics(10, 120).powerScore).toBeGreaterThan(speedOnly.powerScore);
+  it('never scores more power than the same shot with its spin measured', () => {
+    const speedOnly = computePowerMetrics(10, null).powerScore;
+    expect(speedOnly).toBeCloseTo(0.58 * (36 / 110) * 100, 1);
+    for (const spin of [0, 20, 60, 120]) {
+      expect(computePowerMetrics(10, spin).powerScore).toBeGreaterThanOrEqual(speedOnly);
+    }
   });
 
   it('does not pass or fail a spin target on a spin it could not read', () => {
     const target = { enabled: true, minSpeedKmh: 0, minSpinRps: 70, requiredSpinType: 'topspin' as const };
-    const reasons = evaluateDrillTarget({ ...shot, spinRps: 120, spinType: 'backspin', confidence: 0.2 }, target).reasons;
-    expect(reasons).toEqual(['Spin not readable, so the spin target cannot be checked']);
+    const unread = { ...shot, spinRps: 120, spinType: 'backspin' as const, confidence: 0.2 };
+    expect(evaluateDrillTarget(unread, target)).toEqual({
+      passed: null,
+      reasons: ['Spin not readable, so the spin target cannot be checked'],
+    });
+    // Too slow is a miss whatever the spin was, and a drill without a spin target needs no spin.
+    expect(evaluateDrillTarget(unread, { ...target, minSpeedKmh: 500 }).passed).toBe(false);
+    expect(evaluateDrillTarget(unread, { ...target, minSpinRps: 0, requiredSpinType: 'any' }).passed).toBe(true);
   });
 
   it('a plain ball still gives a shot with speed', () => {
@@ -192,6 +210,16 @@ describe('setting up with the dotted ball', () => {
     expect(needsBallSetup({ ...DEFAULT_CAMERA_CONFIG, ballMarkingsMode: 'spinsight-dotted' })).toBe(true);
     expect(needsBallSetup({ ...DEFAULT_CAMERA_CONFIG, ballMarkingsMode: 'standard-plain' })).toBe(false);
     expect(needsBallSetup({ ...DEFAULT_CAMERA_CONFIG, ballMarkingsMode: 'standard-plain', placement: 'net' })).toBe(true);
+  });
+
+  it('is measured again once the phone may have moved', () => {
+    const now = 1_800_000_000_000;
+    const saved = (o: object) => ({ ...DEFAULT_CAMERA_CONFIG, ballSetup: { ...ballSetupFrom(reading), ...o } });
+    const kept = saved({ placement: 'table', measuredAt: now - 10 * 60_000 });
+    expect(completeCameraConfig(kept, now)).toEqual(kept);
+    expect(completeCameraConfig(saved({ placement: 'net', measuredAt: now }), now).ballSetup).toBeNull();
+    expect(completeCameraConfig(saved({ placement: 'table', measuredAt: now - 24 * 3600_000 }), now).ballSetup).toBeNull();
+    expect(completeCameraConfig(saved({}), now).ballSetup).toBeNull(); // saved by an older version
   });
 
   it('says when the ball is too far for its dots, and gives the distance', () => {
