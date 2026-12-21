@@ -220,6 +220,8 @@ $$\hat{e}_x = \text{normalize}\!\big((0, 1, 0) \times \hat{e}_z\big), \qquad \ha
 | 150–190 rps | < 10 m/s | Ignore the alias and keep $X$: so much spin on a slow ball is implausible |
 | > 190 rps | any | Ignore the alias and keep $X$ |
 
+Where the table says to ignore an alias of up to 190 rps on a slow ball, the curve is still checked. If it clearly fits the alias, the speed may be misread, so `confidence ≤ 0.50`. A ball whose speed could not be fitted counts as fast.
+
 An alias is **settled** only by one of:
 
 1. **Vertical curve:** predictions differ by more than 10 m/s² and one fits more than 2.5× better. Measure the acceleration with a fit whose vertical acceleration is a **free parameter**. A fit that already assumes a spin cannot be used to test that spin.

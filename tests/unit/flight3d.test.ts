@@ -45,6 +45,17 @@ describe('3D flight fit (AKS-16)', () => {
     expect(e.angle).toBeLessThan(2);
   });
 
+  // Each of these needs more than 40 rounds to settle.
+  it.each([
+    { speedMs: 21.05, spinRps: 93.6, spinAxisDeg: -81.3, distanceM: 2.716, crossCourtDeg: 28.2, climbDeg: 11.3, pitchDeg: 5.3, seed: 100155 },
+    { speedMs: 21.14, spinRps: 49.1, spinAxisDeg: 114.4, distanceM: 2.65, crossCourtDeg: 29.7, climbDeg: 9.5, pitchDeg: 13.6, seed: 200193 },
+  ])('fits a steep cross-court shot at $speedMs m/s, $crossCourtDeg degrees', (shot) => {
+    const flight = renderPinholeBallSamples(shot);
+    const fit = fitFlight3D(flight.samples, netCam, flight)!;
+    expect(fit).not.toBeNull();
+    expect(Math.abs(fit.speedMs / flight.at(fit.timestampMs).speedMs - 1)).toBeLessThan(0.05);
+  });
+
   it('is off by about as much as the ball is misread, and no more', () => {
     const larger = (s: BallFrameSample[]) => s.map((b) => ({ ...b, radiusPx: b.radiusPx * 1.05, minorRadiusPx: b.minorRadiusPx! * 1.05 }));
     const e = errors({ ...loop, distanceM: 2.4 }, larger);

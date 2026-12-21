@@ -25,6 +25,8 @@ export type Flight3DResult = {
 
 const GRAVITY_MS2 = 9.81;
 const MIN_FRAMES = 4;
+/** Most flights settle in under ten; steep ones going away can take over forty. */
+const MAX_ROUNDS = 200;
 /** Fewest frames whose curve says anything about spin. */
 const MIN_CURVE_FRAMES = 6;
 const MAX_CURVE_ERROR_MS2 = 6;
@@ -136,7 +138,7 @@ function fit(samples: BallFrameSample[], camera: CameraModel, down: Vec3, spin: 
   let damping = 1e-3;
   let normal: number[][] = [];
   let settled = false;
-  for (let round = 0; round < 40 && !settled; round++) {
+  for (let round = 0; round < MAX_ROUNDS && !settled; round++) {
     const w = weights(r);
     const slopes = q.map((value, j) => {
       const h = 1e-4;
@@ -261,17 +263,11 @@ export function fitFlight3D(samples: BallFrameSample[], cal: CalibrationProfile,
   };
 }
 
-/** Speed from the fitted flight, or when there is none, from the first and last places the ball was seen. */
-export function speedOf(samples: BallFrameSample[], camera: CameraModel, cal?: CalibrationProfile): number {
-  const flight =
-    samples.length < MIN_FRAMES
-      ? null
-      : fit(samples, camera, downFor(camera, cal), samples.length < MIN_CURVE_FRAMES ? [0, 0, 0] : null);
-  if (flight) return Math.hypot(...flight.state.v);
-  const [a, b] = [samples[0], samples[samples.length - 1]];
-  const metresPerPx = ITTF_BALL_RADIUS_M / median(samples.map(crossRadius(samples)));
-  const seconds = (b.timestampMs - a.timestampMs) / 1000;
-  return seconds > 0 ? (Math.hypot(b.xPx - a.xPx, b.yPx - a.yPx) * metresPerPx) / seconds : 0;
+/** Speed from the fitted flight, without knowing its spin; null when no flight could be fitted. */
+export function speedOf(samples: BallFrameSample[], camera: CameraModel, cal?: CalibrationProfile): number | null {
+  if (samples.length < MIN_FRAMES) return null;
+  const flight = fit(samples, camera, downFor(camera, cal), samples.length < MIN_CURVE_FRAMES ? [0, 0, 0] : null);
+  return flight && Math.hypot(...flight.state.v);
 }
 
 /**

@@ -588,21 +588,26 @@ export function estimateSpinFromSamples(
   const flightDirX = samples[samples.length - 1].xPx - samples[0].xPx;
   const angle = norm3(fit.w);
   const aliasRps = (2 * Math.PI - angle) / dtSec / (2 * Math.PI);
-  const couldBeAlias = () => {
-    if (angle <= 1e-3 || aliasRps > MAX_FAST_BALL_SPIN_RPS) return false;
-    if (aliasRps <= MAX_PLAUSIBLE_SPIN_RPS) return true;
-    const speedMs = camera ? speedOf(samples, camera, cal) : cal ? computeSpeedMetrics(samples, cal).speedMs : 0;
-    return speedMs >= FAST_BALL_MS;
-  };
-  if (couldBeAlias()) {
+  if (angle > 1e-3 && aliasRps <= MAX_FAST_BALL_SPIN_RPS) {
     const spins = { direct: omega, alias: scale3(omega, 1 - (2 * Math.PI) / angle) };
     let settled = settleByCurve(samples, spins, gravity, cal, camera);
-    if (!settled && camera && afterBounce.length > 0) {
-      const byBounce = checkBounceImpulse(samples, afterBounce, camera, spins.direct, spins.alias, cal);
-      if (byBounce !== 'inconclusive') settled = byBounce;
+    const plausible = () => {
+      if (aliasRps <= MAX_PLAUSIBLE_SPIN_RPS) return true;
+      // A ball whose speed is unknown may be a fast one.
+      const speedMs = camera ? speedOf(samples, camera, cal) : cal ? computeSpeedMetrics(samples, cal).speedMs : 0;
+      return speedMs === null || speedMs >= FAST_BALL_MS;
+    };
+    if (plausible()) {
+      if (!settled && camera && afterBounce.length > 0) {
+        const byBounce = checkBounceImpulse(samples, afterBounce, camera, spins.direct, spins.alias, cal);
+        if (byBounce !== 'inconclusive') settled = byBounce;
+      }
+      if (settled) omega = spins[settled];
+      else confidence = Math.min(confidence, AMBIGUOUS_CONFIDENCE);
+    } else if (settled === 'alias') {
+      // Too much spin for so slow a ball, yet its curve says so: the speed may be misread, so show neither.
+      confidence = Math.min(confidence, AMBIGUOUS_CONFIDENCE);
     }
-    if (settled) omega = spins[settled];
-    else confidence = Math.min(confidence, AMBIGUOUS_CONFIDENCE);
   }
 
   const cameraOmega = omega;
