@@ -45,12 +45,31 @@ export type BallFrameSample = {
   dots: Point2D[];
 };
 
+/** A camera's lens, in pixels of the picture it took. */
+export type CameraIntrinsics = {
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+  /** Reported by the camera for each frame, or worked out from its field of view. */
+  source: 'calibrated' | 'fov';
+};
+
+/** The camera as it was for one stroke. */
+export type CameraModel = {
+  intrinsics: CameraIntrinsics;
+  /** Unit vector pointing down. Axes: +X right, +Y up, +Z out of the back of the picture, at the viewer. */
+  gravity?: [number, number, number];
+};
+
 /** One ball flight as tracked by the native camera, in camera-frame pixels. */
 export type NativeStroke = {
   samples: BallFrameSample[];
   frameWidth: number;
   frameHeight: number;
   fps: number;
+  intrinsics?: CameraIntrinsics;
+  gravity?: [number, number, number];
 };
 
 /**

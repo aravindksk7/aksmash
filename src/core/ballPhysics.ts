@@ -4,9 +4,8 @@ import {
   ITTF_NET_HEIGHT_M,
   pixelToTableMeters,
 } from './calibration';
-import type { BallFrameSample, CalibrationProfile, Point2D, ShotSource, ShotTelemetry, SpinType } from './types';
-
-type Vec3 = [number, number, number];
+import { directionToCamera, projectDotToWorldSphere, type Vec3 } from './cameraGeometry';
+import type { BallFrameSample, CalibrationProfile, CameraModel, Point2D, ShotSource, ShotTelemetry, SpinType } from './types';
 
 const KMH_TO_MPH = 0.621371192;
 const PRO_SPEED_BENCHMARK_KMH = 110;
@@ -282,26 +281,30 @@ function classifySpin(spinRps: number, axisVector: Vec3, flightDirX: number): { 
   return { spinAxisDeg, spinType };
 }
 
+/** The dots one frame shows, and the direction from the ball to the camera. */
+type DotView = { dots: Vec3[]; facing: Vec3 };
+
 /** Two frames and how many frame intervals apart they are. */
-type FramePair = { a: Vec3[]; b: Vec3[]; lag: number };
+type FramePair = { a: DotView; b: DotView; lag: number };
 
 const MAX_LAG = 6;
 const COARSE_CANDIDATES = 200;
 
+/** Dots turned further from the camera than this are not expected to be found. */
 const VISIBLE_Z = 0.35;
 
 /** Matches A rotated by w against B. `expected` counts dots that should still face the camera. */
-function matchDots(a: Vec3[], b: Vec3[], w: Vec3, gate: number): { pairs: Array<[Vec3, Vec3]>; score: number; expected: number } {
+function matchDots(a: DotView, b: DotView, w: Vec3, gate: number): { pairs: Array<[Vec3, Vec3]>; score: number; expected: number } {
   const pairs: Array<[Vec3, Vec3]> = [];
   let score = 0;
   let expected = 0;
-  for (const dot of a) {
+  for (const dot of a.dots) {
     const p = rotateAroundAxis(dot, w);
-    if (p[2] < VISIBLE_Z) continue;
+    if (dot3(p, b.facing) < VISIBLE_Z) continue;
     expected++;
     let best: Vec3 | null = null;
     let bestD2 = gate * gate;
-    for (const q of b) {
+    for (const q of b.dots) {
       const dx = p[0] - q[0];
       const dy = p[1] - q[1];
       const dz = p[2] - q[2];
@@ -467,10 +470,33 @@ export function spinWindow(samples: BallFrameSample[]): BallFrameSample[] {
   return samples.slice(start, start + SPIN_WINDOW_FRAMES);
 }
 
+/** Without a camera model every ball is taken as seen straight on. */
+function dotView(s: BallFrameSample, camera?: CameraModel): DotView {
+  const center = { x: s.xPx, y: s.yPx };
+  if (camera) {
+    const radiusPx = s.minorRadiusPx ?? s.radiusPx;
+    return {
+      dots: s.dots.flatMap((d): Vec3[] => {
+        const p = projectDotToWorldSphere(d, center, radiusPx, camera.intrinsics);
+        return p ? [p] : [];
+      }),
+      facing: directionToCamera(center, camera.intrinsics),
+    };
+  }
+  return {
+    dots: s.dots.flatMap((d): Vec3[] => {
+      const p = projectDotToHemisphere(d, center, s.radiusPx);
+      return p ? [[p.x, p.y, p.z]] : [];
+    }),
+    facing: [0, 0, 1],
+  };
+}
+
 export function estimateSpinFromSamples(
   samples: BallFrameSample[],
   fps: number,
-  cal?: CalibrationProfile
+  cal?: CalibrationProfile,
+  camera?: CameraModel
 ): {
   spinRps: number;
   spinAxisDeg: number;
@@ -492,19 +518,14 @@ export function estimateSpinFromSamples(
   if (dtSec <= 0) return unknown;
 
   const window = spinWindow(samples);
-  const hemispheres = window.map((s) =>
-    s.dots.flatMap((d): Vec3[] => {
-      const p = projectDotToHemisphere(d, { x: s.xPx, y: s.yPx }, s.radiusPx);
-      return p ? [[p.x, p.y, p.z]] : [];
-    })
-  );
+  const views = window.map((s) => dotView(s, camera));
   const frames: FramePair[] = [];
   for (let i = 0; i < window.length; i++) {
     for (let j = i + 1; j < window.length; j++) {
       const lag = (window[j].timestampMs - window[i].timestampMs) / 1000 / dtSec;
       if (lag > MAX_LAG + 0.5) break;
-      if (hemispheres[i].length < 2 || hemispheres[j].length < 2) continue;
-      frames.push({ a: hemispheres[i], b: hemispheres[j], lag });
+      if (views[i].dots.length < 2 || views[j].dots.length < 2) continue;
+      frames.push({ a: views[i], b: views[j], lag });
     }
   }
   if (!frames.some((f) => f.lag < 1.5)) return unknown;

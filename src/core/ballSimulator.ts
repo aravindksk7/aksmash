@@ -1,5 +1,7 @@
 import { computePowerMetrics, magnusVertical } from './ballPhysics';
-import type { CalibrationProfile, ShotTelemetry, SpinType } from './types';
+import { ITTF_BALL_RADIUS_M } from './calibration';
+import { directionToCamera } from './cameraGeometry';
+import type { BallFrameSample, CalibrationProfile, CameraIntrinsics, ShotTelemetry, SpinType } from './types';
 
 type Vec3 = [number, number, number];
 
@@ -51,8 +53,8 @@ function rotateVec(v: Vec3, axis: Vec3, angle: number): Vec3 {
   ];
 }
 
-function createSpinsightDotPattern(): Vec3[] {
-  // 16 evenly-spaced golden-spiral markings (mirrors Spinsight dot distribution)
+function spiralDots(): Vec3[] {
+  // 16 evenly-spaced golden-spiral markings, the layout of the 3D-printed marking jig
   const dots: Vec3[] = [];
   const count = 16;
   const golden = Math.PI * (3 - Math.sqrt(5));
@@ -76,7 +78,7 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
   // For left-to-right (+X) flight: 0° topspin -> (0,0,-1), 180° backspin -> (0,0,+1), ±90° -> (0,±1,0)
   const spinAxis: Vec3 = [0, Math.sin(axisRad), -Math.cos(axisRad)];
   const orientation = params.ballOrientation ?? DEFAULT_ORIENTATION;
-  const dots3D = createSpinsightDotPattern().map((d) => rotateVec(d, orientation.axis, orientation.angleRad));
+  const dots3D = spiralDots().map((d) => rotateVec(d, orientation.axis, orientation.angleRad));
 
   const speedMs = speedKmh / 3.6;
   const vxPx = speedMs * Math.cos(launchRad) * cal.pixelsPerMeter;
@@ -176,6 +178,139 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
     frames,
     groundTruth: { speedKmh, spinRps, spinAxisDeg, fps },
   };
+}
+
+/** Repeatable random numbers in [0, 1). */
+function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A random direction, spread evenly over the sphere. */
+function randomDirection(random: () => number): Vec3 {
+  const z = 2 * random() - 1;
+  const t = 2 * Math.PI * random();
+  const r = Math.sqrt(1 - z * z);
+  return [r * Math.cos(t), r * Math.sin(t), z];
+}
+
+/** Hand-placed markings: 16 dots in no order, no two closer than 30 degrees. */
+const IRREGULAR_DOTS: Vec3[] = (() => {
+  const random = seededRandom(7);
+  for (;;) {
+    const dots: Vec3[] = [];
+    for (let tries = 0; tries < 2000 && dots.length < 16; tries++) {
+      const d = randomDirection(random);
+      if (dots.every((o) => o[0] * d[0] + o[1] * d[1] + o[2] * d[2] < Math.cos(Math.PI / 6))) dots.push(d);
+    }
+    if (dots.length === 16) return dots;
+  }
+})();
+
+export type DotPatternName = 'spiral' | 'irregular';
+
+export function dotPattern(name: DotPatternName): Vec3[] {
+  return name === 'spiral' ? spiralDots() : IRREGULAR_DOTS;
+}
+
+export type PinholeShotOptions = {
+  speedMs: number;
+  spinRps: number;
+  /** 0 topspin, 90 sidespin, 180 backspin, relative to the direction of flight. */
+  spinAxisDeg?: number;
+  /** Camera to the middle of the flight. */
+  distanceM: number;
+  /** How far the flight passes above the middle of the picture. */
+  heightM?: number;
+  /** Direction of flight, turned from straight across the picture towards the camera. */
+  crossCourtDeg?: number;
+  climbDeg?: number;
+  /** How far the camera looks down. */
+  pitchDeg?: number;
+  pattern?: DotPatternName;
+  seed: number;
+  noise?: { dotPx: number; centerPx: number; radiusFrac: number };
+  intrinsics?: CameraIntrinsics;
+  width?: number;
+  height?: number;
+  fps?: number;
+  maxFrames?: number;
+};
+
+const DEFAULT_NOISE = { dotPx: 0.3, centerPx: 0.2, radiusFrac: 0.01 };
+
+/** What a perfect tracker would report for a ball flying past a real lens, plus measurement noise. */
+export function renderPinholeBallSamples(options: PinholeShotOptions): {
+  samples: BallFrameSample[];
+  intrinsics: CameraIntrinsics;
+  gravity: Vec3;
+  /** The flight starts or ends where the picture does; speed is at the middle of the flight. */
+  groundTruth: { speedMs: number; spinRps: number; spinAxisDeg: number };
+} {
+  const { speedMs, spinRps, spinAxisDeg = 0, distanceM, heightM = 0, crossCourtDeg = 0, climbDeg = 2, pitchDeg = 0 } = options;
+  const { pattern = 'spiral', seed, noise = DEFAULT_NOISE, width = 1920, height = 1080, fps = 240, maxFrames = Infinity } = options;
+  const k = options.intrinsics ?? { fx: 1400, fy: 1400, cx: width / 2, cy: height / 2, source: 'calibrated' as const };
+  const random = seededRandom(seed);
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+  const rad = Math.PI / 180;
+
+  // Level world axes, then a camera that looks down by the pitch.
+  const cp = Math.cos(pitchDeg * rad);
+  const sp = Math.sin(pitchDeg * rad);
+  const toCamera = (v: Vec3): Vec3 => [v[0], cp * v[1] - sp * v[2], sp * v[1] + cp * v[2]];
+  const heading: Vec3 = [Math.cos(crossCourtDeg * rad), 0, Math.sin(crossCourtDeg * rad)];
+  const axis = [Math.cos(spinAxisDeg * rad) * heading[2], Math.sin(spinAxisDeg * rad), -Math.cos(spinAxisDeg * rad) * heading[0]] as Vec3;
+  const omega = axis.map((a) => a * 2 * Math.PI * spinRps) as Vec3;
+  const climb = climbDeg * rad;
+  const v0: Vec3 = [heading[0] * Math.cos(climb) * speedMs, Math.sin(climb) * speedMs, heading[2] * Math.cos(climb) * speedMs];
+  const lift = magnusVertical(omega, 1, speedMs);
+  const middle: Vec3 = [0, heightM, -distanceM];
+  const position = (t: number): Vec3 => {
+    const moved = toCamera([v0[0] * t, v0[1] * t + 0.5 * (lift - 9.81) * t * t, v0[2] * t]);
+    return [middle[0] + moved[0], middle[1] + moved[1], middle[2] + moved[2]];
+  };
+  const project = (p: Vec3) => ({ x: k.cx - (k.fx * p[0]) / p[2], y: k.cy + (k.fy * p[1]) / p[2] });
+
+  const startAxis = randomDirection(random);
+  const startAngle = 2 * Math.PI * random();
+  const dots = dotPattern(pattern).map((d) => rotateVec(d, startAxis, startAngle));
+  const phase = random();
+
+  const sampleAt = (i: number): BallFrameSample | null => {
+    const t = (i + phase) / fps;
+    const c = position(t);
+    if (c[2] > -0.1) return null;
+    const center = project(c);
+    const radiusPx = (k.fy * ITTF_BALL_RADIUS_M) / -c[2];
+    if (center.x < radiusPx || center.x > width - radiusPx || center.y < radiusPx || center.y > height - radiusPx) return null;
+    const facing = directionToCamera(center, k);
+    const seen = dots
+      .map((d) => toCamera(rotateVec(d, axis, 2 * Math.PI * spinRps * t)))
+      .filter((d) => d[0] * facing[0] + d[1] * facing[1] + d[2] * facing[2] > 0.3)
+      .map((d) => {
+        const p = project([c[0] + ITTF_BALL_RADIUS_M * d[0], c[1] + ITTF_BALL_RADIUS_M * d[1], c[2] + ITTF_BALL_RADIUS_M * d[2]]);
+        return { x: p.x + noise.dotPx * gauss(), y: p.y + noise.dotPx * gauss() };
+      });
+    const measured = radiusPx * (1 + noise.radiusFrac * gauss());
+    return {
+      timestampMs: t * 1000,
+      xPx: center.x + noise.centerPx * gauss(),
+      yPx: center.y + noise.centerPx * gauss(),
+      radiusPx: measured,
+      minorRadiusPx: measured,
+      dots: seen,
+    };
+  };
+
+  const samples: BallFrameSample[] = [];
+  for (let i = 0, s = sampleAt(0); s && samples.length < maxFrames; s = sampleAt(++i)) samples.push(s);
+  for (let i = -1, s = sampleAt(-1); s && samples.length < maxFrames; s = sampleAt(--i)) samples.unshift(s);
+  return { samples, intrinsics: k, gravity: toCamera([0, -1, 0]), groundTruth: { speedMs, spinRps, spinAxisDeg } };
 }
 
 export type ShotPreset = 'topspin-loop' | 'heavy-backspin' | 'sidespin-serve' | 'flat-smash' | 'random';
