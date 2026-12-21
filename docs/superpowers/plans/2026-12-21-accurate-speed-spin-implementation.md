@@ -2,422 +2,361 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Close gaps G1–G8 in AKSmash by implementing pinhole/rolling-shutter geometry, a SpinDOE-style known-pattern solver for custom 6 mm jig balls (with Spinsight fallback), velocity-aligned sub-pixel edges + DoG dot detection, a 6-DOF 3D flight fitter with empirical Magnus lift and conditional >150 rps alias handling, backward-compatible BLE flags, full UI wiring, and Playwright E2E coverage.
+**Goal:** Close gaps G1–G4, G7 and G8 with a perspective-corrected spin solver, real camera intrinsics and gravity, sub-pixel ball edges, a 3D flight fit with Sony AI's aerodynamics, a safe high-spin alias rule, and matching BLE and UI. Gap G6 (known-pattern jig ball) is conditional. G5 (rolling shutter) is out of scope.
 
-**Architecture:** A physics-first classical CV pipeline split cleanly between real-time Swift detection (`BallTracker.swift`, `AKSmashCameraPlugin.swift`) and a single tested TypeScript geometry/solver core (`cameraGeometry.ts`, `ballPatterns.ts`, `knownPatternSolver.ts`, `flight3d.ts`, `ballPhysics.ts`, `strokeAnalyzer.ts`). A shared `hardware/ball-jig/patterns.json` powers both the 3D-printed STL jig generator/verifier and the TypeScript pose solver.
+**Architecture:** Swift detects the ball and dots (`BallTracker.swift`, `AKSmashCameraPlugin.swift`). TypeScript does all geometry and physics (`cameraGeometry.ts`, `aerodynamics.ts`, `flight3d.ts`, `ballPhysics.ts`, `strokeAnalyzer.ts`). Each stroke carries its own camera model.
 
-**Tech Stack:** TypeScript 5, React 19, Tailwind CSS v4, Capacitor 7, Swift 5 (AVFoundation / CoreMotion), Python 3.12 (`numpy`, `trimesh`, `manifold3d`, `scipy`), Vitest (parallel threads), Docker Swift (`npm run test:swift`), Playwright E2E (parallel).
+**Tech Stack:** TypeScript 5, React 19, Tailwind CSS v4, Capacitor 7, Swift 5 (AVFoundation / CoreMotion), Vitest, Docker Swift (`npm run test:swift`), Playwright. Python 3.12 for the conditional jig task only.
 
-**Spec:** [2026-12-21-accurate-speed-spin-design.md](../specs/2026-12-21-accurate-speed-spin-design.md)  
+**Spec:** [2026-12-21-accurate-speed-spin-design.md](../specs/2026-12-21-accurate-speed-spin-design.md)
 **Jira Cloud & Xray Traceability:** `AKS-TP-1` / `AKS-TE-1` (`AKS-13` through `AKS-19`)
 
-## Progress Tracking
+**Revised 2026-12-21** after review: tasks reordered, a physical gate added, and the known-pattern solver made conditional. Reasons are in spec Section 8.
 
-| Task | Weight | Cumulative | Xray Key | Deliverable |
-|---|---:|---:|---|---|
-| Task 1 | 15% | 15% | `AKS-13` | Pinhole & rolling-shutter camera geometry + simulator upgrade |
-| Task 2 | 15% | 30% | `AKS-13` | Native iOS intrinsics, flicker detector & perspective-corrected agnostic solver |
-| Task 3 | 18% | 48% | `AKS-14` | Shared `patterns.json`, `jig-v2-asym-16` STLs/checks & SpinDOE known-pattern solver |
-| Task 4 | 16% | 64% | `AKS-15` | Sub-pixel velocity-aligned edges, DoG dot finder (Swift + Video Lab parity) |
-| Task 5 | 16% | 80% | `AKS-16` | 3D pinhole flight fit, Sony AI $C_M(S)$, >150 rps alias + bounce check, `speedConfidence`, `powerKmh` |
-| Task 6 | 12% | 92% | `AKS-17`, `AKS-18` | Backward-compatible BLE bit packing & full Camera/Display/Lab UI wiring |
-| Task 7 | 8% | 100% | `AKS-19` | Parallel Playwright E2E suite, Xray traceability update & full verification |
+## Order
+
+| Task | Xray Key | Deliverable | Needs |
+|---|---|---|---|
+| 1 | `AKS-13` | Pinhole geometry and simulator, perspective-corrected spin solver | – |
+| 2 | `AKS-13` | Native intrinsics, gravity and flicker, passed through to the solver | 1 |
+| **3** | – | **GATE: motor rig and real dotted strokes** | 2, a person with a phone |
+| 4 | `AKS-15` | Sub-pixel edges and dot finder, Swift and Video Lab | 3 |
+| 5 | `AKS-16` | 3D flight fit, aerodynamics, alias rule, speed quality | 3, 4 |
+| 6 | `AKS-17`, `AKS-18`, `AKS-19` | BLE flags, UI, exports, E2E | 5 |
+| 7 | `AKS-19` | Full verification and final physical check | 6, a person with a phone |
+| 8 | `AKS-14` | *Conditional:* jig v2 and known-pattern solver | Task 3 says it is needed |
+
+**An agent cannot pass Tasks 3 or 7 alone.** Stop there, hand over the steps, and wait for the measurements.
 
 ## Global Constraints
 
-- Offline 2-device club setup: iPhone 15+ camera sensor + iPad Live Club Meter over direct CoreBluetooth BLE (`version = 0x01`); zero Wi-Fi, cloud, or companion laptop.
-- 240 fps frame budget: Swift per-frame vision processing in `BallTracker.swift` must remain `< 2.5 ms/frame` (hard deadline `4.17 ms`).
-- BLE backward compatibility: keep `SHOT_PACKET_LENGTH = 20` and `STATUS_PACKET_LENGTH = 8`; use only spare upper flag bits in byte 1.
-- Strict TDD for every task (write failing test → verify fail → implement → verify pass → commit).
-- Wire all backend features and settings to the web UI with intuitive controls and complete user access.
-- Parallel test execution (`Vitest` parallel threads, parallel Playwright workers).
-- Zero CoreML training pipeline dependencies in this plan (`BallSample.dots` remains a clean swap seam).
+- Offline two-device setup: iPhone 15+ and iPad over CoreBluetooth BLE (`version = 0x01`). No Wi-Fi, cloud or laptop.
+- Swift vision processing under `2.5 ms/frame` (hard deadline `4.17 ms`) **on an iPhone**. Docker timing only catches large regressions.
+- Keep `SHOT_PACKET_LENGTH = 20` and `STATUS_PACKET_LENGTH = 8`; use only spare bits in byte 1.
+- Test first in every task: failing test, implementation, passing test, commit.
+- Every new setting has a UI control.
+- Never compare a ball mode with `'spinsight-dotted'` to mean "has dots". Use `hasDots(mode)` in TypeScript and `mode != "standard-plain"` in Swift.
+- Nothing in the app or CI imports from `hardware/`; that folder is git-ignored.
+- Intrinsics and gravity stay with the stroke, in camera pixels. Do not put them in `CalibrationProfile`.
 
 ## Review Focus
 
-1. **Portrait / rotated video or missing `intrinsics` from legacy iOS build / Web Video Lab:** Must gracefully fall back to a default 68° horizontal FoV intrinsics object (`readoutMs = 0`) without throwing or emitting `NaN` — pinned by tests in Task 1 and Task 2.
-2. **Commercial Spinsight ball used while UI is accidentally set to `jig-v2-asym`:** Must fail the known-pattern inlier gate (`inlierRatio < 0.60` or `< 3` matched frames) and fall back cleanly to `solverMode: 'agnostic-fallback'` rather than reporting a bogus high-confidence pose — pinned by test in Task 3.
-3. **Ultra-short 4-frame Net Camera flight at 160+ rps where Magnus curvature is noisy:** Must keep spin `confidence <= 0.50` (*uncertain*) rather than flipping confidently backwards — pinned by test in Task 5.
-4. **Ball grazing net tape or bright table line during sub-pixel radial edge fit:** Outlier-ray trimming must keep `minorRadiusPx` within 3% of true ball radius — pinned by tests in Task 4 (`main.swift` and `frameTracker.test.ts`).
-5. **Older iPad running pre-upgrade `bleCodec.ts` receiving new shot/status packets:** Upper flag bits (`speedQuality`, `solverModeKnown`, `flickerDetected`, `patternCode`) must leave bits `0..4` (shot) and `0..1` (status) intact and pass CRC-8 — pinned by test in Task 6.
+1. **Missing or odd camera data** (older app, Video Lab, portrait): falls back to a 68° field of view without throwing or `NaN`. Tasks 1, 2.
+2. **Undecided high spin:** no confident backwards reading, whatever the axis. Task 5.
+3. **Simulation that agrees with itself:** solver tests add noise and use physics that differs from the solver's. Tasks 1, 5.
+4. **Ball touching net tape or a table line:** `minorRadiusPx` stays within 3%. Task 4.
+5. **Mixed app versions over BLE:** old and new senders and readers decode each other. Task 6.
 
 ## File Structure Map
 
-| File | Responsibility |
-|---|---|
-| `src/core/types.ts` (modify) | Add `CameraIntrinsics`, `SpeedQuality`, `SolverMode`, updated `BallMarkingsMode`, optional telemetry/status fields |
-| `src/core/cameraGeometry.ts` (create) | Pinhole viewing-ray basis, dot back-projection, off-axis visibility, rolling-shutter dot timestamps, fallback intrinsics |
-| `src/core/ballSimulator.ts` (modify) | Add pinhole perspective + rolling-shutter rendering options and pattern selection |
-| `src/core/ballPhysics.ts` (modify) | Perspective-corrected agnostic solver, empirical Sony AI $C_M(S)$, conditional 150–190 rps alias check, `powerKmh`, dual-solver dispatch |
-| `hardware/ball-jig/patterns.json` (create) | Single source of truth for `jig-v1-spiral-16` and `jig-v2-asym-16` 3D unit vectors (6.0 mm dots) |
-| `hardware/ball-jig/make_jig.py` (modify) | Load `patterns.json`, generate deterministic `jig-v2-asym-16` via seeded SA, export `ball-jig-v2-half-{A,B}.stl` |
-| `hardware/ball-jig/check_jig.py` (modify) | Verify hemisphere uniqueness (>12° across 5,000 orientations), min separation (≥34°), min visible dots (≥5), and v2 STL geometry |
-| `src/core/ballPatterns.ts` (create) | Load/export `patterns.json` into typed `BallPattern` registry |
-| `src/core/knownPatternSolver.ts` (create) | Geometric hash table, Kabsch 3D SVD pose, 6-DOF $SO(3)$ Gauss-Newton regression with rolling-shutter $t_{f,i}$, fallback gate |
-| `native-plugins/aksmash-native/ios/Sources/AksmashNativePlugin/AKSmashCameraPlugin.swift` (modify) | Enable `isCameraIntrinsicMatrixDeliveryEnabled`, FoV fallback, 50/60 Hz flicker detector, attach `intrinsics` |
-| `native-plugins/aksmash-native/ios/Sources/AksmashNativePlugin/BallTracker.swift` (modify) | Velocity-aligned sub-pixel radial edge fit (16 rays, Kåsa/Taubin + trimming), `blurLengthPx`, two-scale integral-image DoG dot finder (`r >= 10`) |
-| `native-plugins/aksmash-native/core-tests/main.swift` (modify) | True pinhole + rolling-shutter `netFrame`, diagonal blur & net-tape grazing tests, `<2.5 ms/frame` check |
-| `src/core/frameTracker.ts` (modify) | Port sub-pixel edge fit & velocity-aligned integral-image DoG dot finder for Video Lab parity |
-| `src/core/videoAnalyzer.ts` (modify) | Pass ball pattern mode and inferred intrinsics through Video Lab analysis |
-| `src/core/flight3d.ts` (create) | 6-DOF LM 3D pinhole flight fit (RK2 gravity + $C_D=0.47$ + Sony AI $C_M(S)$), `speedConfidence`, `speedQuality`, bounce-impulse check |
-| `src/core/strokeAnalyzer.ts` (modify) | Invoke 3D flight fit, bounce-impulse post-bounce helper, pass intrinsics & pattern mode to `analyzeTrajectory` |
-| `src/core/bleCodec.ts` (modify) | Pack `speedQuality`, `solverModeKnown`, `flickerDetected`, `patternCode` into spare upper flag bits |
-| `src/core/cameraConfig.ts` (modify) | Default Net Camera shutter to `1/4000 s`, store `intrinsics`, support 4-value `BallMarkingsMode` |
-| `src/core/sessionStore.ts` (modify) | Export `speedQuality`, `solverMode`, `powerKmh` in CSV/JSON |
-| `src/App.tsx` (modify) | Plumb `flickerDetected`, `ballMarkingsMode`, `intrinsics`, and power display mode |
-| `src/components/CameraView.tsx` (modify) | 4-mode ball selector, intrinsics source badge, flicker warning banner, solver/speed-quality live pill |
-| `src/components/DisplayView.tsx` (modify) | `"Speed at net"` label, Speed Quality pill, Power Index ↔ km/h toggle, flicker badge, new log columns |
-| `src/components/LabView.tsx` (modify) | Pinhole Net / Whole Table / Orthographic selector, Ball Pattern, Cross-Court Angle, Depth Offset, Rolling Shutter controls, expanded accuracy table |
-| `tests/emulator/ios-plugins.js` (modify) | Emit simulated `intrinsics` and `flickerDetected` fields |
-| `tests/unit/perspectiveSpin.test.ts` (create) | Unit tests for `cameraGeometry` & pinhole/rolling-shutter spin |
-| `tests/unit/knownPatternSolver.test.ts` (create) | Unit tests for `jig-v1`/`jig-v2` SpinDOE solver & Spinsight fallback |
-| `tests/unit/flight3d.test.ts` (create) | Unit tests for 3D depth/cross-court fit, >150 rps aliasing, bounce impulse, `speedConfidence`, `powerKmh` |
-| `tests/e2e/aksmash-accuracy-and-patterns.spec.ts` (create) | Parallel Playwright E2E tests for all new Camera/Display/Lab controls & BLE flicker propagation |
-| `docs/xray/test-plan-traceability.md`, `tests/xray/xray-metadata.json` (modify) | Add `AKS-13`–`AKS-19` traceability rows and BDD scenarios |
+| File | Task | Change |
+|---|---|---|
+| `src/core/types.ts` | 1, 5 | `CameraIntrinsics`, `CameraModel`, `SpeedQuality`; optional stroke, sample, shot and status fields |
+| `src/core/cameraGeometry.ts` (new) | 1 | Fallback intrinsics, viewing basis, dot back-projection |
+| `src/core/ballSimulator.ts` | 1, 5 | Pinhole sample renderer, irregular dot pattern, physics overrides |
+| `src/core/ballPhysics.ts` | 1, 5 | Viewing direction in the solver; alias rule; `powerKmh` |
+| `src/core/strokeAnalyzer.ts` | 2, 5 | Build the `CameraModel` from the stroke; run the 3D fit |
+| `src/core/cameraConfig.ts` | 2, 4 | `hasDots`; `MIN_DOT_RADIUS_PX` |
+| `src/native/aksmashBridge.ts` | 2 | `flickerDetected` on `CaptureStats` |
+| `AKSmashCameraPlugin.swift` | 2 | Intrinsics, gravity, flicker, dot-mode check |
+| `core-tests/main.swift` | 2, 4 | Pinhole `frame` and `netFrame`; edge and dot tests |
+| `tests/fixtures/swift-*.json` | 2, 4 | Regenerated by `npm run test:swift` |
+| `BallTracker.swift` | 4 | `refineSubPixel`, velocity-aligned dot finder, `blurLengthPx` |
+| `src/core/frameTracker.ts`, `src/core/videoAnalyzer.ts` | 4 | Same detector for Video Lab |
+| `src/core/aerodynamics.ts` (new) | 5 | $C_D(v, S)$ and $C_M(v, \omega)$ tables, acceleration |
+| `src/core/flight3d.ts` (new) | 5 | 3D fit, free vertical acceleration fit, bounce check, speed quality |
+| `src/core/bleCodec.ts`, `src/core/sessionStore.ts`, `src/App.tsx` | 6 | Flags, exports, plumbing |
+| `CameraView.tsx`, `DisplayView.tsx`, `LabView.tsx` | 6 | Controls, labels, badges |
+| `tests/emulator/ios-plugins.js` | 2, 6 | Emit intrinsics, gravity and flicker |
+| `docs/xray/test-plan-traceability.md`, `tests/xray/xray-metadata.json` | 6 | New test rows |
+| `src/core/ballPatterns.json`, `ballPatterns.ts`, `knownPatternSolver.ts` (new) | 8 | Conditional |
 
 ---
 
-### Task 1: Pinhole & Rolling-Shutter Camera Geometry + Simulator Upgrade (15% — `AKS-13`)
+### Task 1: Perspective-Corrected Spin (`AKS-13`)
 
-**Files:**
-- Modify: `src/core/types.ts`
-- Create: `src/core/cameraGeometry.ts`
-- Modify: `src/core/ballSimulator.ts`
-- Test: `tests/unit/perspectiveSpin.test.ts`
+**Files:** modify `src/core/types.ts`, `src/core/ballSimulator.ts`, `src/core/ballPhysics.ts`; create `src/core/cameraGeometry.ts`, `tests/unit/perspectiveSpin.test.ts`.
 
 **Interfaces:**
-- Produces in `src/core/types.ts`:
-  - `CameraIntrinsics = { fx: number; fy: number; cx: number; cy: number; readoutMs?: number }`
-  - `SpeedQuality = 'high' | 'medium' | 'low'`
-  - `SolverMode = 'known-pattern' | 'agnostic' | 'agnostic-fallback'`
-  - `BallMarkingsMode = 'jig-v2-asym' | 'jig-v1-spiral' | 'spinsight-dotted' | 'standard-plain'`
-  - Optional `blurLengthPx?: number` on `BallFrameSample`, `intrinsics?: CameraIntrinsics` on `NativeStroke` and `CalibrationProfile`, `speedConfidence?: number`, `speedQuality?: SpeedQuality`, `solverMode?: SolverMode`, `powerKmh?: number` on `ShotTelemetry`, `flickerDetected?: boolean` on `SensorStatus`.
-- Produces in `src/core/cameraGeometry.ts`:
-  - `defaultIntrinsics(width: number, height: number, horizontalFovDeg?: number): CameraIntrinsics`
-  - `viewingBasis(ballCenter: Point2D, intrinsics: CameraIntrinsics): { ex: Vec3; ey: Vec3; ez: Vec3 }`
-  - `projectDotToWorldSphere(dot: Point2D, ballCenter: Point2D, radiusPx: number, intrinsics: CameraIntrinsics): Vec3 | null`
-  - `dotTimestampMs(sample: BallFrameSample, dotY: number, frameHeight: number, readoutMs: number): number`
-- Produces in `src/core/ballSimulator.ts`:
-  - Extend `SyntheticSequenceParams` with optional `intrinsics?: CameraIntrinsics`, `depthOffsetM?: number`, `crossCourtDeg?: number`, `readoutMs?: number`, `patternDots?: Vec3[]`, and export `renderPinholeBallSamples(...)` for fast geometry tests.
+- `CameraIntrinsics = { fx; fy; cx; cy; source: 'calibrated' | 'fov' }`, `CameraModel = { intrinsics; gravity?: [number, number, number] }`; optional `intrinsics` and `gravity` on `NativeStroke`.
+- `defaultIntrinsics(width, height, fovDeg = 68): CameraIntrinsics`
+- `viewingBasis(ballCenter, intrinsics): { ex; ey; ez }`
+- `projectDotToWorldSphere(dot, ballCenter, radiusPx, intrinsics): Vec3 | null`
+- `renderPinholeBallSamples(options): { samples: BallFrameSample[]; intrinsics; groundTruth }`, with options for speed, spin, axis, distance, depth offset, cross-court angle, dot pattern, seed and noise.
+- `estimateSpinFromSamples(samples, fps, cal?, camera?: CameraModel)`
 
-- [ ] **Step 1: Write failing tests in `tests/unit/perspectiveSpin.test.ts`**
+- [ ] **Step 1: Write failing geometry tests**
+  1. `defaultIntrinsics` gives finite values with `cx`, `cy` at the centre for 1920×1080 and 1080×1920.
+  2. `viewingBasis` is the identity at the centre. At `(1920, 540)`, `ez[0] < -0.45`. The basis is orthonormal at all four corners.
+  3. A dot at the centre of an off-centre ball maps onto `ez` within `1e-3`.
+  4. A dot projected by the simulator maps back to its true 3D direction within 1°, at the centre, the edges and the corners.
 
-  Assert:
-  1. `defaultIntrinsics(1920, 1080)` returns finite `fx === fy`, `cx === 960`, `cy === 540`, `readoutMs === 0` (Review Focus #1: portrait `1080×1920` also returns finite values without NaN).
-  2. `viewingBasis` at frame center `(960, 540)` returns `ez ≈ [0, 0, 1]`, `ex ≈ [1, 0, 0]`, `ey ≈ [0, 1, 0]`, and at right edge `(1920, 540)` tilts `ez[0] < -0.45` with orthonormal unit vectors.
-  3. `dotTimestampMs` shifts top/bottom dots on a 72 px ball at `readoutMs = 3.5`, `frameHeight = 1080` by `≈ ±0.117 ms`.
-  4. `projectDotToWorldSphere` maps a centered dot on a ball at the edge onto `viewingBasis(...).ez` (within `1e-3`).
-  5. `renderPinholeBallSamples` with `fx = fy = 1400`, distance `0.75 m`, `14 m/s`, `60 rps` topspin shifts apparent viewing angle by `> 45°` across the frame.
+- [ ] **Step 2: Write failing solver tests**
 
-- [ ] **Step 2: Run test to verify it fails**
+  Use 40 fixed seeds per row, `f = 1400 px`, 1920×1080, 0.75 m. Noise: 0.3 px on dots, 0.2 px on centres, 1% on radius. Run each row with the spiral **and** the irregular pattern.
+  - Topspin at 8 m/s 40 rps, 14 m/s 60 rps, 14 m/s 90 rps and 17 m/s 100 rps: at least 38/40 within 5% and 10°.
+  - Backspin at 14 m/s 60 rps and sidespin at 14 m/s 40 rps: same limit.
+  - 14 m/s 60 rps with the solver's focal length 20% wrong either way: at least 36/40.
+  - No camera model: finite result, no `NaN`.
 
-  Run: `npx vitest run tests/unit/perspectiveSpin.test.ts`
-  Expected: FAIL (cannot resolve `src/core/cameraGeometry.ts`).
+  The irregular pattern must not be a rotation of the spiral, which is also the jig v1 layout. Do not add accuracy tests for sidespin above 90 rps: 240 fps cannot tell its direction.
 
-- [ ] **Step 3: Implement type additions in `src/core/types.ts`, geometry helpers in `src/core/cameraGeometry.ts`, and pinhole/rolling-shutter options in `src/core/ballSimulator.ts`**
-
-  Use exact basis formulas from Spec Section 5.4:
-  `ez = normalize(-(xc - cx)/fx, +(yc - cy)/fy, 1)`, `ex = normalize((0,1,0) × ez)`, `ey = ez × ex`.
-  Keep existing `ballSimulator.ts` defaults backward-compatible so existing unit tests stay green.
-
-- [ ] **Step 4: Run tests to verify they pass**
+- [ ] **Step 3: Run and confirm failure**
 
   Run: `npx vitest run tests/unit/perspectiveSpin.test.ts`
-  Expected: PASS.
+  Expected: FAIL, first on the missing module. After Step 4's geometry is in, the Net Camera solver rows should still fail; the current solver reads 2–9 of 40 on topspin.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 4: Implement**
 
-  ```powershell
-  git add src/core/types.ts src/core/cameraGeometry.ts src/core/ballSimulator.ts tests/unit/perspectiveSpin.test.ts
-  git commit -m "feat: add pinhole viewing-ray geometry, rolling-shutter timestamps, and pinhole simulator"
-  ```
+  Use the basis in spec Section 5.4. Undo the $1/\cos\theta$ radial stretch before back-projecting. In `matchDots`, replace `p[2] < VISIBLE_Z` with `dot3(p, ezOfTargetFrame) < VISIBLE_Z`, for both time directions. Leave the search unchanged. Existing callers with no camera model keep the straight-on behaviour, so the current orthographic tests stay valid.
 
----
-
-### Task 2: Native iOS Intrinsics, Flicker Detector & Perspective-Corrected Agnostic Solver (30% — `AKS-13`)
-
-**Files:**
-- Modify: `native-plugins/aksmash-native/ios/Sources/AksmashNativePlugin/AKSmashCameraPlugin.swift`
-- Modify: `native-plugins/aksmash-native/core-tests/main.swift`
-- Modify: `src/core/ballPhysics.ts`
-- Modify: `tests/unit/perspectiveSpin.test.ts`
-
-**Interfaces:**
-- Consumes: `CameraIntrinsics`, `viewingBasis`, `projectDotToWorldSphere`, `dotTimestampMs`, `defaultIntrinsics` from Task 1.
-- Produces:
-  - `AKSmashCameraPlugin.swift`: emits `intrinsics: { fx, fy, cx, cy, readoutMs }` in `setUpWithBall` and `strokeDetected`, and `flickerDetected: Bool` in `captureStats`.
-  - `estimateSpinFromSamples(samples, fps, cal)` in `src/core/ballPhysics.ts` uses camera-world vectors, per-frame `ez` visibility check (`dot(p, ez) >= 0.35`), and per-dot rolling-shutter `dt`.
-
-- [ ] **Step 1: Write failing perspective & rolling-shutter solver tests in `tests/unit/perspectiveSpin.test.ts`**
-
-  Test 40 randomized seeds across each regime (`0.75 m` Net Camera, `fx = fy = 1400`, `1920×1080`):
-  - `8 m/s, 40 rps`, `14 m/s, 60 rps`, `14 m/s, 90 rps`, `17 m/s, 100 rps` topspin: expect `40/40` (or `>= 38/40`) within `5%` spin and `10°` axis.
-  - `14 m/s, 100 rps` topspin with `readoutMs = 3.5` rolling shutter: expect spin error `< 5%` and axis error `< 10°`.
-  - Missing `cal.intrinsics` fallback: returns finite spin without throwing or NaN.
-
-- [ ] **Step 2: Run test to verify it fails**
-
-  Run: `npx vitest run tests/unit/perspectiveSpin.test.ts`
-  Expected: FAIL on Net Camera perspective shots (matching documented G1 failure: 0/40–6/40 passing).
-
-- [ ] **Step 3: Implement viewing-ray rotation & rolling-shutter `dt` in `src/core/ballPhysics.ts`**
-
-  Update `estimateSpinFromSamples`, `matchDots`, `scoreRotation`, and `solveRotationVector` so each dot uses its frame's `ez` for visibility and its row-shifted `dotTimestampMs` for lag calculation. Leave existing orthographic callers working via `defaultIntrinsics`.
-
-- [ ] **Step 4: Implement `isCameraIntrinsicMatrixDeliveryEnabled` (with FoV fallback) and 50/60 Hz flicker detector in `AKSmashCameraPlugin.swift`, plus pinhole `netFrame` in `core-tests/main.swift`**
-
-  In `configureSession`, enable `isCameraIntrinsicMatrixDeliveryEnabled` before `startRunning()` when supported. Read `kCMSampleBufferAttachmentKey_CameraIntrinsicMatrix` per frame; fall back to `geometricDistortionCorrectedVideoFieldOfView` / `videoFieldOfView`. In `reportStats`, sample 16 horizontal bands across 24 frames; set `flickerDetected = true` if normalized temporal modulation `> 0.12`. Update `netFrame` in `main.swift` to render with pinhole perspective (`fx = fy = 1400`) and optional rolling shutter.
-
-- [ ] **Step 5: Run Vitest + Swift core tests**
-
-  Run: `npx vitest run tests/unit/perspectiveSpin.test.ts tests/unit/ballPhysics.test.ts; npm run test:swift`
-  Expected: PASS across perspective and existing suites.
+- [ ] **Step 5: Run** `npm test`. Expected: all PASS, including the existing 128 tests.
 
 - [ ] **Step 6: Commit**
 
   ```powershell
-  git add src/core/ballPhysics.ts native-plugins/aksmash-native/ios/Sources/AksmashNativePlugin/AKSmashCameraPlugin.swift native-plugins/aksmash-native/core-tests/main.swift tests/unit/perspectiveSpin.test.ts
-  git commit -m "fix: add pinhole viewing-ray and rolling-shutter spin correction with iOS intrinsics and flicker guard"
+  git add src/core/types.ts src/core/cameraGeometry.ts src/core/ballSimulator.ts src/core/ballPhysics.ts tests/unit/perspectiveSpin.test.ts
+  git commit -m "fix: correct spin for the camera's viewing angle"
   ```
 
 ---
 
-### Task 3: Shared Pattern Registry, Asymmetric 6 mm Jig & SpinDOE Known-Pattern Solver (48% — `AKS-14`)
+### Task 2: Native Intrinsics, Gravity & Flicker (`AKS-13`)
 
-**Files:**
-- Create: `hardware/ball-jig/patterns.json`
-- Modify: `hardware/ball-jig/make_jig.py`
-- Modify: `hardware/ball-jig/check_jig.py`
-- Create: `src/core/ballPatterns.ts`
-- Create: `src/core/knownPatternSolver.ts`
-- Modify: `src/core/ballPhysics.ts`
-- Test: `tests/unit/knownPatternSolver.test.ts`
+**Files:** modify `AKSmashCameraPlugin.swift`, `core-tests/main.swift`, `src/core/strokeAnalyzer.ts`, `src/core/cameraConfig.ts`, `src/native/aksmashBridge.ts`, `src/core/types.ts`, `tests/emulator/ios-plugins.js`, `tests/unit/netCamera.test.ts`, `tests/unit/swiftPipeline.test.ts`; regenerate `tests/fixtures/swift-strokes.json` and `swift-net-strokes.json`.
 
 **Interfaces:**
-- Consumes: `BallMarkingsMode`, `SolverMode`, `CameraIntrinsics`, `viewingBasis`, `projectDotToWorldSphere`, `dotTimestampMs`.
-- Produces:
-  - `hardware/ball-jig/patterns.json` containing `jig-v1-spiral-16` and `jig-v2-asym-16` (`dotDiameterMm: 6.0`, 16 unit vectors each).
-  - `src/core/ballPatterns.ts`: `getBallPattern(mode: BallMarkingsMode): BallPattern | null`.
-  - `src/core/knownPatternSolver.ts`: `solveKnownPatternSpin(samples: BallFrameSample[], pattern: BallPattern, fps: number, cal?: CalibrationProfile): KnownPatternResult | null` where `KnownPatternResult` returns `{ spinRps, spinAxisDeg, spinType, confidence, axisVector, inlierRatio, matchedFrames, meanOrientationErrDeg }`.
-  - `estimateSpinFromSamples` accepts optional `mode?: BallMarkingsMode` and returns `solverMode: SolverMode`.
+- `strokeDetected` and `setUpWithBall` carry `intrinsics` and `gravity`; `captureStats` carries `flickerDetected`.
+- `hasDots(mode: BallMarkingsMode): boolean` in `cameraConfig.ts`.
+- `analyzeNativeStroke` builds a `CameraModel` from the stroke, or from `defaultIntrinsics(frameWidth, frameHeight)`, and passes it on.
 
-- [ ] **Step 1: Generate `hardware/ball-jig/patterns.json` and update `make_jig.py` + `check_jig.py`**
+- [ ] **Step 1: Write failing tests**
+  1. **Both** Swift renderers draw with a pinhole camera, and their fixtures carry the matching `intrinsics`: `netFrame` (`f = 1400`, 0.75 m) and the Whole Table `frame`, at the distance that gives its current ball size. The TypeScript pipeline tests keep their existing limits and add 10° on the axis.
 
-  Keep existing `ball-jig-half-A.stl` / `ball-jig-half-B.stl` intact as `v1`. Add seeded simulated annealing in `make_jig.py` to generate `jig-v2-asym-16` (16 dots, `DOT_R = 3.0 mm`, min pairwise separation `>= 34°`, `>= 5` visible dots per hemisphere at `z_view > 0.30`). Export `ball-jig-v2-half-A.stl` and `ball-jig-v2-half-B.stl`. Extend `check_jig.py` with automated hemisphere-uniqueness verification across `5,000` uniformly sampled `SO(3)` orientations (false alignment must differ by `> 12°` or fail `0.10 rad` angular tolerance / missing-dot check).
+     Flat-drawn balls are no longer valid input once the correction is always on. With it applied, today's `swift-strokes.json` gives 26.99 rps for the 30 rps sidespin, and the 65 rps topspin drops from confidence 1 to 0.03. Redraw the fixtures; **do not loosen the limits**. Check the stroke data in `app.test.tsx` too.
+  2. A stroke without `intrinsics` still gives a finite shot.
+  3. A 1920-wide stroke with the 640-wide calibration uses the stroke's own `fx`, unscaled.
+  4. `needsBallSetup` and `ballSetupAdvice` go through `hasDots`.
 
-- [ ] **Step 2: Run jig generator & verifier**
+- [ ] **Step 2: Run and confirm failure**
 
-  Run: `uv run --python 3.12 --with numpy --with trimesh --with manifold3d --with scipy --with rtree --with matplotlib hardware/ball-jig/make_jig.py; uv run --python 3.12 --with numpy --with trimesh --with manifold3d --with scipy --with rtree --with matplotlib hardware/ball-jig/check_jig.py`
-  Expected: `watertight True`, `16/16` bores open at `5.8 mm`, rim present at `6.2 mm`, min separation `>= 34°`, min visible dots `>= 5`, `100%` hemisphere uniqueness across 5,000 orientations.
+  Run: `npm run test:swift`, then `npx vitest run tests/unit/netCamera.test.ts tests/unit/swiftPipeline.test.ts`
 
-- [ ] **Step 3: Write failing tests in `tests/unit/knownPatternSolver.test.ts`**
+- [ ] **Step 3: Implement the plugin**
+  - Turn stabilization off, then enable intrinsic delivery if supported, before `startRunning()`.
+  - Validate the matrix against the field-of-view estimate as in spec Section 5.2, and fall back if it does not fit.
+  - Map gravity to camera axes by `videoOrientation`, using the table in spec Section 5.2.
+  - Change `readSettings` to `tracker.tracksDots = mode != "standard-plain"`.
+  - Collect flicker samples in `captureOutput` and report once a second. Keep the band and modulation calculation free of Apple imports, so `main.swift` can test it at 100 and 120 Hz and several phases.
 
-  Assert:
-  1. `getBallPattern('jig-v2-asym')` and `getBallPattern('jig-v1-spiral')` load 16 unit vectors with `dotDiameterMm === 6.0`; `getBallPattern('spinsight-dotted')` returns `null`.
-  2. Pure sidespin `90°` at `80, 100, 120 rps` on `jig-v2-asym`: spin error `< 5%`, axis error `< 10°`, `solverMode === 'known-pattern'`.
-  3. Short 4-frame Net Camera flight (`0.75 m`, `60 rps` topspin/backspin/sidespin): spin error `< 5%`, axis error `< 10°`.
-  4. `15%` missing dots + 1 false outlier dot per frame: still recovers spin within `5%` and orientation `< 3°`.
-  5. **Review Focus #2:** Feed a synthetic Spinsight-like (non-matching) dot constellation while `mode = 'jig-v2-asym'`: falls back cleanly with `solverMode === 'agnostic-fallback'` and never returns a false high-confidence `known-pattern` reading.
+- [ ] **Step 4: Implement the TypeScript side** and update the emulator payloads.
 
-- [ ] **Step 4: Run test to verify it fails**
+- [ ] **Step 5: Run** `npm test`, `npm run test:swift` and `npm run typecheck`. Expected: PASS.
 
-  Run: `npx vitest run tests/unit/knownPatternSolver.test.ts`
-  Expected: FAIL (modules missing).
+- [ ] **Step 6: Commit, including the regenerated fixtures**
 
-- [ ] **Step 5: Implement `src/core/ballPatterns.ts`, `src/core/knownPatternSolver.ts`, and dispatch hook in `src/core/ballPhysics.ts`**
+  ```powershell
+  git add native-plugins/aksmash-native src/core/types.ts src/core/strokeAnalyzer.ts src/core/cameraConfig.ts src/native/aksmashBridge.ts tests/emulator/ios-plugins.js tests/fixtures/swift-strokes.json tests/fixtures/swift-net-strokes.json tests/unit
+  git commit -m "feat: send camera intrinsics, gravity and flicker with each capture"
+  ```
 
-  Implement geometric hash table over co-visible triples (chord `< 1.65`, quantized sorted side lengths + chirality sign), closed-form 3×3 Kabsch SVD pose (`K = 3` hypotheses/frame, triple match `0.12 rad`, inlier gate `0.14 rad`, missed-dot penalty for `dot(R*m, ez) > 0.50`), and 6-DOF Gauss-Newton over `(R0, omega)` with per-dot rolling-shutter timestamps. Fall back to perspective-corrected agnostic solver whenever `inlierRatio < 0.60` or `matchedFrames < 3`.
+- [ ] **Step 7: Build the iOS app in CI.** The plugin is not compiled by the local tests.
 
-- [ ] **Step 6: Run Vitest**
+---
 
-  Run: `npx vitest run tests/unit/knownPatternSolver.test.ts tests/unit/perspectiveSpin.test.ts tests/unit/ballPhysics.test.ts`
-  Expected: PASS.
+### Task 3: GATE – Does It Read Real Balls?
+
+No new product code. A person runs this with a phone. Follow spec Section 6, "Gate".
+
+- [ ] **Step 1: Check the camera data.** On an iPhone 15 or later at 240 fps, record whether intrinsics are `calibrated` or `fov`, and `fx`, `cx`, `cy`. Do it in `landscapeRight`, `landscapeLeft` and portrait. A level phone must report gravity near `(0, -1, 0)` in each. That alone misses sign errors, so also check: tilted 20° to look down, `z` is about `-0.34`; rolled 20° clockwise as seen from behind the phone, `x` is about `+0.34`.
+- [ ] **Step 2: Motor rig.** 20, 60 and 100 rps at 0.75 m, at the centre and both edges. Score the solver's direct reading.
+- [ ] **Step 3: Real strokes.** At least 30 dotted-ball strokes in Net Camera at 0.5–1.0 m. Save the clips and the `strokeDetected` payloads.
+- [ ] **Step 4: Write the results** to `docs/research/`, with the count of visible dots per frame, and the reason each unreadable stroke failed.
+- [ ] **Step 5: Decide** using the table in spec Section 6:
+  - Both pass: go to Task 4.
+  - Only strokes fail: do Task 4 on the failing clips, then repeat this gate before Task 5.
+  - Motor fails: stop and find the cause.
+
+---
+
+### Task 4: Sub-Pixel Edges & Dot Finder (`AKS-15`)
+
+**Files:** modify `BallTracker.swift`, `core-tests/main.swift`, `src/core/frameTracker.ts`, `src/core/videoAnalyzer.ts`, `src/core/cameraConfig.ts`, `src/core/types.ts`, `scripts/generate-video-fixture.mjs`, `tests/unit/frameTracker.test.ts`; regenerate the Swift and video fixtures.
+
+**Interfaces:** optional `blurLengthPx` on `BallSample` and `BallFrameSample`; `refineSubPixel` and the velocity-aligned `findDotsCloseUp` in both languages, as in spec Section 5.3.
+
+- [ ] **Step 1: Write failing tests** in both languages
+  1. Ball blurred along 45° at 1/2000 s: `minorRadiusPx` error under 1.5%.
+  2. Radius 11–14 px with shading: at least 3 true dots per frame, and at most 1 false dot.
+  3. Ball touching net tape or a white line: radius within 3%.
+  4. One side of the ball fully hidden: falls back to the bounding-box radius and flags the sample.
+  5. Video Lab reads a pinhole version of `topspin-240fps.webm` within its existing limits. Redraw the clip with `scripts/generate-video-fixture.mjs`, since Video Lab now applies the default camera model.
+  6. Real clips from Task 3, trimmed to a few frames: dot counts match hand-labeled counts within 1 per frame.
+
+- [ ] **Step 2: Run and confirm failure:** `npx vitest run tests/unit/frameTracker.test.ts` and `npm run test:swift`
+
+- [ ] **Step 3: Implement.** Use 48 rays, keeping those within ±35° of the normal to motion. Set `MIN_DOT_RADIUS_PX` to match the new `10.0` px activation radius.
+
+- [ ] **Step 4: Run** `npm test`, `npm run test:swift` and `npx playwright test aksmash-lab-and-responsive` (the Video Lab clip). Expected: PASS. Compare the printed Swift frame time with the value before the change; more than 1.5× slower needs a reason. The 2.5 ms limit is checked on a phone in Task 7.
+
+- [ ] **Step 5: Commit**
+
+  ```powershell
+  git add native-plugins/aksmash-native src/core/frameTracker.ts src/core/videoAnalyzer.ts src/core/cameraConfig.ts src/core/types.ts scripts/generate-video-fixture.mjs tests/fixtures tests/unit/frameTracker.test.ts
+  git commit -m "feat: measure the ball edge to sub-pixel and find dots along the flight direction"
+  ```
+
+---
+
+### Task 5: 3D Flight Fit, Aerodynamics & Alias Rule (`AKS-16`)
+
+**Files:** create `src/core/aerodynamics.ts`, `src/core/flight3d.ts`, `tests/unit/aerodynamics.test.ts`, `tests/unit/flight3d.test.ts`; modify `src/core/ballPhysics.ts`, `src/core/ballSimulator.ts`, `src/core/strokeAnalyzer.ts`, `src/core/types.ts`.
+
+**Interfaces:**
+- `dragCoeff(speedMs, spinRatio): number`, `magnusCoeff(speedMs, omegaRadS): number`
+- `aeroAcceleration(v: Vec3, omega: Vec3): Vec3` (drag plus Magnus, no gravity)
+- `fitFlight3D(samples, cal, camera, omega?): Flight3DResult | null`, with speed, `speedAtNet`, launch angle, net clearance, `rmsPx`, `speedConfidence` and `speedQuality`
+- `measureVerticalAcceleration(samples, camera): { value: number; stdErr: number } | null`, which assumes no spin
+- `checkBounceImpulse(pre, post, camera, direct: Vec3, alias: Vec3): 'direct' | 'alias' | 'inconclusive'`
+- `computePowerMetrics` also returns `powerKmh`
+
+- [ ] **Step 1: Write failing aerodynamics tests**
+
+  Magnus acceleration must match these values within 2%. They come from the equation and tables in spec Section 5.6:
+
+  | Speed | Spin | Magnus acceleration |
+  |---|---|---|
+  | 6 m/s | 20 rps | 2.6 m/s² |
+  | 10 m/s | 60 rps | 6.8 m/s² |
+  | 14 m/s | 60 rps | 13.9 m/s² |
+  | 17 m/s | 120 rps | 15.1 m/s² |
+
+  Also check: topspin pushes down and backspin up in both flight directions; `magnusCoeff` is never negative; values outside the tables hold the end row.
+
+- [ ] **Step 2: Write failing flight tests**
+
+  Use Task 1's noise. Generate the flights with lift and drag 15% away from the solver's tables, both ways, so the test does not simply confirm its own model. Use at least 10 frames and 40 seeds, and check the median unless stated.
+  1. Depth −0.60 to +0.76 m from markers 2.4 m away: speed error under 3%.
+  2. Cross-court 0, 15, 25 and 30°: under 3%.
+  3. Camera pitched 20° down, with gravity supplied: under 3%, and launch angle within 2°.
+  4. Ball radius read 5% large: speed error stays under 6%. This records the known sensitivity.
+  5. A serve whose measured segment ends before the net: `speedAtNet === false`, with no extrapolation through the bounce.
+  6. A clean 12-frame flight rates `'high'`; a noisy 4-frame flight does not.
+  7. `powerKmh` is about 77.5 for 14 m/s and 60 rps, and 50.4 with unreadable spin.
+
+- [ ] **Step 3: Write failing alias tests**, 40 seeds each, in Net Camera at 0.75 m unless a frame count is given
+
+  | Shot | Expected |
+  |---|---|
+  | Topspin 150, 160, 170, 180 rps at 15 m/s | 0 confident wrong readings |
+  | Topspin 165 rps, 4 frames, 15 m/s | All `confidence <= 0.50` |
+  | Topspin 50, 70, 90 rps at 5–7 m/s | No more uncertain than before this task |
+  | Topspin 60 rps at 12, 14 and 17 m/s, full flight | At least 80% confident and correct |
+  | Sidespin 60, 80, 100, 120, 140 rps at 14 m/s | All `confidence <= 0.50` |
+  | Sidespin 40 rps at 14 m/s | At least 80% confident and correct |
+
+  `checkBounceImpulse` picks the right direction for simulated 160 rps topspin and its 80 rps backspin alias, and returns `'inconclusive'` for sidespin.
+
+- [ ] **Step 4: Run and confirm failure:** `npx vitest run tests/unit/aerodynamics.test.ts tests/unit/flight3d.test.ts`
+
+- [ ] **Step 5: Implement**
+  - Replace the formula in `magnusVertical` with `aerodynamics.ts`, including its use in the simulator.
+  - Apply the alias table in spec Section 5.6 after the solver, whichever solver ran.
+  - Test aliases against `measureVerticalAcceleration`, never against a fit that was given a spin.
+  - If the 80% limit for 60 rps topspin cannot be met, report the measured rate. Do not loosen the alias rule.
+
+- [ ] **Step 6: Run** `npm test`. Expected: PASS.
+
+- [ ] **Step 7: Replay the Task 3 strokes** and the robot clips described in `docs/research/2026-12-20-measurement-accuracy.md`, where available. Robot shots should keep a speed spread of about 2–5%. Investigate any larger change.
+
+  Also report how many real 50–90 rps strokes at 10 m/s or more read confidently before and after the alias rule. These are the most common club shots, and real curve measurements have been unstable. **If the share drops by more than 10 percentage points, stop and ask the user**: hiding good readings and risking a reversed one is their trade-off.
+
+- [ ] **Step 8: Commit**
+
+  ```powershell
+  git add src/core/aerodynamics.ts src/core/flight3d.ts src/core/ballPhysics.ts src/core/ballSimulator.ts src/core/strokeAnalyzer.ts src/core/types.ts tests/unit/aerodynamics.test.ts tests/unit/flight3d.test.ts
+  git commit -m "feat: fit flights in 3D and stop fast spin reading backwards"
+  ```
+
+---
+
+### Task 6: BLE, UI, Exports & E2E (`AKS-17`, `AKS-18`, `AKS-19`)
+
+**Files:** modify `src/core/bleCodec.ts`, `src/core/sessionStore.ts`, `src/App.tsx`, `CameraView.tsx`, `DisplayView.tsx`, `LabView.tsx`, `tests/emulator/ios-plugins.js`, `tests/unit/bleCodec.test.ts`, `tests/unit/app.test.tsx`, `tests/unit/sessionStore.test.ts`, `docs/xray/test-plan-traceability.md`, `tests/xray/xray-metadata.json`; create `tests/e2e/aksmash-accuracy.spec.ts`.
+
+**Interfaces:**
+- Shot byte 1: bits `0..2` spin type, `3..4` shot kind, `5..6` speed quality (`0` = unrated), `7` `speedAtNet`.
+- Status byte 1: bit `0` capturing, `1` plain ball, `2` flicker. Bits `3..4` stay zero until Task 8.
+
+- [ ] **Step 1: Write failing unit tests**
+  1. New fields round-trip in 20 and 8 bytes with a valid CRC-8.
+  2. Packets with the new bits set, read with the old masks, give the same spin type, shot kind, capturing and plain-ball values.
+  3. Packets with the new bits clear, as an older sender makes them, decode as unrated, not at net and no flicker.
+  4. The decoder computes `powerKmh`, leaving spin out when `confidence <= 0.50`.
+  5. CameraView shows the flicker banner, the intrinsics source and the speed quality badge.
+  6. DisplayView shows "Speed at net" only when the flag is set, the quality pill, the flicker badge, and a Power toggle between Index and km/h.
+  7. LabView offers camera mode, ball pattern, cross-court angle and depth offset.
+  8. CSV and JSON exports include `speedQuality`, `speedAtNet` and `powerKmh`.
+
+- [ ] **Step 2: Run and confirm failure:** `npx vitest run tests/unit/bleCodec.test.ts tests/unit/app.test.tsx tests/unit/sessionStore.test.ts`
+
+- [ ] **Step 3: Implement.**
+
+- [ ] **Step 4: Write E2E tests**
+  1. A flicker warning on the emulated iPhone appears on CameraView and reaches DisplayView.
+  2. DisplayView labels speed by location and keeps the Power choice after a reload.
+  3. LabView `Pinhole Net 0.75 m` shows under 5% spin error and under 10° axis error.
+  4. LabView `Pinhole Whole Table 2.4 m` at 30° and 0.5 m depth offset shows under 5% speed error.
+  5. No console or page errors.
+
+- [ ] **Step 5: Add `AKS-13` and `AKS-15` to `AKS-19`** to both Xray files. Task 8 adds `AKS-14`.
+
+- [ ] **Step 6: Run** `npm test` and `npm run test:e2e`. Expected: PASS.
 
 - [ ] **Step 7: Commit**
 
   ```powershell
-  git add hardware/ball-jig/patterns.json hardware/ball-jig/make_jig.py hardware/ball-jig/check_jig.py hardware/ball-jig/ball-jig-v2-half-A.stl hardware/ball-jig/ball-jig-v2-half-B.stl src/core/ballPatterns.ts src/core/knownPatternSolver.ts src/core/ballPhysics.ts tests/unit/knownPatternSolver.test.ts
-  git commit -m "feat: add asymmetric 6mm jig v2 and SpinDOE known-pattern spin solver with fallback"
+  git add src/core/bleCodec.ts src/core/sessionStore.ts src/App.tsx src/components tests/emulator/ios-plugins.js tests/unit tests/e2e/aksmash-accuracy.spec.ts docs/xray/test-plan-traceability.md tests/xray/xray-metadata.json
+  git commit -m "feat: show speed quality, flicker and power in km/h on both devices"
   ```
 
 ---
 
-### Task 4: Velocity-Aligned Sub-Pixel Edge Fit & DoG Dot Finder (Swift + Video Lab Parity) (64% — `AKS-15`)
+### Task 7: Full Verification & Final Physical Check (`AKS-19`)
 
-**Files:**
-- Modify: `native-plugins/aksmash-native/ios/Sources/AksmashNativePlugin/BallTracker.swift`
-- Modify: `native-plugins/aksmash-native/core-tests/main.swift`
-- Modify: `src/core/frameTracker.ts`
-- Modify: `src/core/videoAnalyzer.ts`
-- Modify: `tests/unit/frameTracker.test.ts`
+- [ ] **Step 1: Run every check.** Each must pass on its own: `npm run typecheck`, `npm test`, `npm run test:swift`, `npm run build`, `npm run test:e2e`, and the iOS build in CI.
+- [ ] **Step 2: Physical check, by a person.** Follow spec Section 6, "Final check": spin at five speeds, speed against light gates or radar on four lanes, and frame time on an iPhone 15.
+- [ ] **Step 3: Record the results** in `docs/research/` and correct any accuracy claim in `README.md` that they do not support.
+
+The ±5% and ±10° targets are met only when Step 2 shows it. Passing simulations is not enough.
+
+---
+
+### Task 8 (Conditional): Jig v2 & Known-Pattern Solver (`AKS-14`)
+
+**Start only if** Task 3 found that most unreadable strokes had 4–5 visible dots. It will not help with fast sidespin or poor dot detection.
+
+**Files:** create `src/core/ballPatterns.json`, `src/core/ballPatterns.ts`, `src/core/knownPatternSolver.ts`, `tests/unit/knownPatternSolver.test.ts`; modify `src/core/types.ts`, `src/core/ballPhysics.ts`, `src/core/cameraConfig.ts`, `src/core/bleCodec.ts`, `src/components/CameraView.tsx`, `tests/unit/bleCodec.test.ts`, `tests/unit/app.test.tsx`, and both Xray files (`AKS-14`). Local only, never committed: `hardware/ball-jig/make_jig.py`, `check_jig.py` and the STLs.
 
 **Interfaces:**
-- Produces:
-  - `BallSample.blurLengthPx` (optional `Double` in Swift, `number` in TS).
-  - `BallTracker.swift`: `refineSubPixel` (16 radial rays, ±35° of ±$\hat{n}$, Kåsa/Taubin circle fit with median residual trimming) and velocity-aligned integral-image two-scale DoG `findDotsCloseUp` (`minorRadiusPx >= 10.0`, `r_in = max(1, 0.08*R)`, `r_out = max(3, 0.35*R)`, contrast ratio `>= 0.16`).
-  - `src/core/frameTracker.ts`: identical algorithm ported to TypeScript so Video Lab matches Swift detection.
+- `getBallPattern(mode): BallPattern | null`
+- `solveKnownPatternSpin(samples, pattern, fps, camera): KnownPatternResult | null`
+- `SolverMode` on shots; status bits `3..4` hold the pattern code. The plain-ball bit takes precedence.
 
-- [ ] **Step 1: Add failing tests in `tests/unit/frameTracker.test.ts` and `native-plugins/aksmash-native/core-tests/main.swift`**
-
-  Assert:
-  1. Diagonal (`45°`) motion-blurred ball (`1/2000 s` smear): `minorRadiusPx` error `< 1.5%` and dots recovered along the perpendicular hemisphere.
-  2. Small-radius shaded ball (`minorRadiusPx = 11..14 px`): DoG dot finder recovers `>= 3` dots per frame.
-  3. **Review Focus #4:** Ball grazing bright net tape / white table line: outlier-ray trimming keeps `minorRadiusPx` within `3%` of true radius.
-  4. Swift performance benchmark stays `< 2.5 ms/frame` (budget `4.17 ms`).
-
-- [ ] **Step 2: Run tests to verify they fail**
-
-  Run: `npx vitest run tests/unit/frameTracker.test.ts; npm run test:swift`
-  Expected: FAIL on diagonal blur / grazing / sub-pixel radius assertions.
-
-- [ ] **Step 3: Implement `refineSubPixel` and velocity-aligned DoG `findDotsCloseUp` in `BallTracker.swift` and `src/core/frameTracker.ts`; pass pattern mode + inferred intrinsics in `src/core/videoAnalyzer.ts`**
-
-- [ ] **Step 4: Run tests to verify they pass**
-
-  Run: `npx vitest run tests/unit/frameTracker.test.ts; npm run test:swift`
-  Expected: PASS with `< 2.5 ms/frame` reported by Swift benchmark.
-
-- [ ] **Step 5: Commit**
+- [ ] **Step 1: Back up the v1 STLs** outside the repository. Git does not track them. Change `make_jig.py` so that a v2 run writes only `ball-jig-v2-half-{A,B}.stl`.
+- [ ] **Step 2: Generate v2** to the limits in spec Section 5.1, writing the coordinates of both patterns to `src/core/ballPatterns.json`. Run `check_jig.py` with the solver's gates. If the limits cannot be met, report the best result rather than relaxing them silently.
+- [ ] **Step 3: Write failing tests**
+  1. Both patterns load 16 unit vectors.
+  2. Frames with 4–5 visible dots, 6-frame topspin at 14 m/s 40 rps: more readable shots than the pattern-agnostic solver on the same data. **If not, stop: the task has no benefit.**
+  3. 15% missing dots and one false dot per frame: spin within 5%.
+  4. An irregular pattern in jig mode, and a v1 ball in v2 mode: `solverMode === 'agnostic-fallback'`, never a confident wrong reading.
+  5. Sidespin at 100 and 120 rps: `confidence <= 0.50`.
+  6. Jig modes keep dots on, ask for ball setup, survive a reload, and round-trip over BLE. Plain-ball status from an older sender still decodes as plain.
+- [ ] **Step 4: Run and confirm failure,** implement as in spec Section 5.5 B, then run `npm test`, `npm run test:swift` and `npm run test:e2e`.
+- [ ] **Step 5: Print the jig, mark a ball, and repeat the Task 3 gate with it.**
+- [ ] **Step 6: Commit** the source and tests only
 
   ```powershell
-  git add native-plugins/aksmash-native/ios/Sources/AksmashNativePlugin/BallTracker.swift native-plugins/aksmash-native/core-tests/main.swift src/core/frameTracker.ts src/core/videoAnalyzer.ts tests/unit/frameTracker.test.ts
-  git commit -m "feat: add velocity-aligned sub-pixel edge fitting and DoG dot finder across Swift and Video Lab"
-  ```
-
----
-
-### Task 5: 3D Pinhole Flight Fit, Empirical Magnus $C_M(S)$, >150 rps Aliasing & `powerKmh` (80% — `AKS-16`)
-
-**Files:**
-- Create: `src/core/flight3d.ts`
-- Modify: `src/core/ballPhysics.ts`
-- Modify: `src/core/strokeAnalyzer.ts`
-- Create: `tests/unit/flight3d.test.ts`
-
-**Interfaces:**
-- Consumes: `CameraIntrinsics`, `BallFrameSample`, `CalibrationProfile`, `SpeedQuality`.
-- Produces in `src/core/flight3d.ts`:
-  - `empiricalMagnusCoeff(spinRatio: number): number`
-  - `fitFlight3D(samples: BallFrameSample[], cal: CalibrationProfile, spinOmega?: Vec3): Flight3DResult | null` returning `{ speedAtNetMs, speedAtMidMs, launchAngleDeg, netClearanceCm, verticalAccelMs2, rmsPx, radiusCv, speedConfidence, speedQuality, vxAtNet, vyAtNet, vzAtNet, xAtNetM, yAtNetM, zAtNetM }`.
-  - `checkBounceImpulse(preBounce: BallFrameSample[], postBounce: BallFrameSample[], cal: CalibrationProfile): 'topspin' | 'backspin' | 'inconclusive'`.
-- Produces in `src/core/ballPhysics.ts`:
-  - `computePowerMetrics(speedMs, spinRps)` also returns `powerKmh: number` (`3.6 * (v + 2*pi*rps*R)`).
-  - Conditional `150–190 rps` alias check gated by speed `>= 10 m/s` + Magnus separation (`|Δay| > 10 m/s²`, error ratio `> 2.5×`) OR `checkBounceImpulse`.
-
-- [ ] **Step 1: Write failing tests in `tests/unit/flight3d.test.ts`**
-
-  Assert:
-  1. Whole Table depth sweep (`−0.60 m` to `+0.76 m` relative to markers at `2.4 m`): speed error `< 2%`.
-  2. Cross-court angle sweep (`0°`, `15°`, `25°`, `30°`): speed error `< 1%`.
-  3. High-spin topspin at `150, 160, 170, 180 rps` (`15 m/s`): `0` confident backwards readings.
-  4. Slow shots (`5–7 m/s`, `50–90 rps`): uncertain rate does not jump to `> 50%`.
-  5. **Review Focus #3:** Ultra-short 4-frame Net Camera flight at `165 rps`: stays `confidence <= 0.50` (*uncertain*).
-  6. `checkBounceImpulse` distinguishes heavy topspin from heavy backspin on simulated bounces.
-  7. `speedQuality` rates a clean 12-frame flight `'high'` and a noisy 4-frame flight `'low'` or `'medium'`.
-  8. `powerKmh` for `14 m/s, 60 rps` equals `≈ 77.5 km/h`; with `spinRps = null`, equals `50.4 km/h`.
-
-- [ ] **Step 2: Run test to verify it fails**
-
-  Run: `npx vitest run tests/unit/flight3d.test.ts`
-  Expected: FAIL (`src/core/flight3d.ts` missing).
-
-- [ ] **Step 3: Implement `src/core/flight3d.ts`, update `src/core/ballPhysics.ts` and `src/core/strokeAnalyzer.ts`**
-
-  Use RK2 ODE integration (`C_D = 0.47`, `rho = 1.2`, `m = 0.0027`, `R = 0.020`) and 6-DOF Levenberg-Marquardt minimizing pixel reprojection `(u, v)` + soft radius residual `r_i ≈ f * R / Z_i`. Degrade cleanly to 2D ball-size speed when `< 4` samples or intrinsics missing.
-
-- [ ] **Step 4: Run Vitest**
-
-  Run: `npx vitest run tests/unit/flight3d.test.ts tests/unit/ballPhysics.test.ts tests/unit/shotFlow.test.ts`
-  Expected: PASS.
-
-- [ ] **Step 5: Commit**
-
-  ```powershell
-  git add src/core/flight3d.ts src/core/ballPhysics.ts src/core/strokeAnalyzer.ts tests/unit/flight3d.test.ts
-  git commit -m "feat: add 3D pinhole flight fit, empirical Magnus lift, 150-190 rps alias check, and speed confidence"
-  ```
-
----
-
-### Task 6: Backward-Compatible BLE Bit Packing & Full UI Wiring (92% — `AKS-17`, `AKS-18`)
-
-**Files:**
-- Modify: `src/core/bleCodec.ts`
-- Modify: `src/core/cameraConfig.ts`
-- Modify: `src/core/sessionStore.ts`
-- Modify: `src/App.tsx`
-- Modify: `src/components/CameraView.tsx`
-- Modify: `src/components/DisplayView.tsx`
-- Modify: `src/components/LabView.tsx`
-- Modify: `tests/emulator/ios-plugins.js`
-- Modify: `tests/unit/bleCodec.test.ts`
-- Modify: `tests/unit/app.test.tsx`
-
-**Interfaces:**
-- BLE Shot Packet (`byte 1` flags): bits `0..2` `spinType`, bits `3..4` `shotKind`, bits `5..6` `speedQuality` (`0..3`), bit `7` `solverModeKnown`.
-- BLE Status Packet (`byte 1` flags): bit `0` `capturing`, bit `1` `standard-plain`, bit `2` `flickerDetected`, bits `3..4` `patternCode` (`0..3`).
-
-- [ ] **Step 1: Write failing unit tests in `tests/unit/bleCodec.test.ts` and `tests/unit/app.test.tsx`**
-
-  Assert:
-  1. Round-trip of `speedQuality`, `solverMode`, `flickerDetected`, and all 4 `BallMarkingsMode` values stays exactly `20` bytes (shot) and `8` bytes (status) with valid CRC-8.
-  2. **Review Focus #5:** Masking off bits `5..7` of shot byte 1 and bits `2..4` of status byte 1 still yields valid `spinType`, `shotKind`, `capturing`, and `standard-plain` values matching pre-upgrade format.
-  3. `CameraView` defaults Net Camera shutter to `1/4000 s`, exposes all 4 ball modes, displays flicker warning banner when `captureStats.flickerDetected` is true, and displays solver/intrinsics source badges.
-  4. `DisplayView` displays `"Speed at net"`, Speed Quality pill, toggles Power between Index and `km/h`, and shows BLE flicker status.
-  5. `LabView` exposes Pinhole Net / Pinhole Whole Table / Orthographic, Ball Pattern, Cross-Court Angle, Depth Offset, and Rolling Shutter controls.
-  6. CSV/JSON export includes `speedQuality`, `solverMode`, and `powerKmh`.
-
-- [ ] **Step 2: Run tests to verify they fail**
-
-  Run: `npx vitest run tests/unit/bleCodec.test.ts tests/unit/app.test.tsx tests/unit/sessionStore.test.ts`
-  Expected: FAIL.
-
-- [ ] **Step 3: Implement BLE codec updates, `cameraConfig.ts`, `sessionStore.ts`, `App.tsx`, `CameraView.tsx`, `DisplayView.tsx`, `LabView.tsx`, and `tests/emulator/ios-plugins.js`**
-
-- [ ] **Step 4: Run Vitest**
-
-  Run: `npx vitest run`
-  Expected: PASS (all unit tests green in parallel).
-
-- [ ] **Step 5: Commit**
-
-  ```powershell
-  git add src/core/bleCodec.ts src/core/cameraConfig.ts src/core/sessionStore.ts src/App.tsx src/components/CameraView.tsx src/components/DisplayView.tsx src/components/LabView.tsx tests/emulator/ios-plugins.js tests/unit/bleCodec.test.ts tests/unit/app.test.tsx
-  git commit -m "feat: wire BLE quality/flicker flags, 4-mode ball selector, and pinhole Lab controls to UI"
-  ```
-
----
-
-### Task 7: Parallel Playwright E2E Suite, Xray Traceability & Full Verification (100% — `AKS-19`)
-
-**Files:**
-- Create: `tests/e2e/aksmash-accuracy-and-patterns.spec.ts`
-- Modify: `docs/xray/test-plan-traceability.md`
-- Modify: `tests/xray/xray-metadata.json`
-
-- [ ] **Step 1: Write Playwright E2E tests in `tests/e2e/aksmash-accuracy-and-patterns.spec.ts`**
-
-  Cover:
-  1. Selecting `Jig v2 Asymmetric` on CameraView switches Net Camera shutter to `1/4000 s` and preserves mode across reload.
-  2. Emulated iPhone flicker warning renders on CameraView and propagates over simulated BLE to DisplayView.
-  3. DisplayView shows `"Speed at net"`, Speed Quality pill, and toggles Power between Index and Spinsight `km/h`.
-  4. LabView runs `Pinhole Net 0.75 m` + `Jig v2` + `3.5 ms` rolling shutter and displays Speed Error %, Spin Error %, Axis Error °, and Solver Mode `< 5% / < 10°`.
-  5. LabView runs `Pinhole Whole Table 2.4 m` with `30°` cross-court and `0.5 m` depth offset and verifies `< 5%` speed error.
-  6. Zero console/page errors across all flows.
-
-- [ ] **Step 2: Update Jira Cloud / Xray traceability (`docs/xray/test-plan-traceability.md` and `tests/xray/xray-metadata.json`) with `AKS-13` through `AKS-19`**
-
-- [ ] **Step 3: Run full verification suite**
-
-  Run:
-  ```powershell
-  npm run typecheck; npm test; npm run test:swift; npm run build; npm run test:e2e
-  ```
-  Expected: All checks PASS with zero errors.
-
-- [ ] **Step 4: Commit**
-
-  ```powershell
-  git add tests/e2e/aksmash-accuracy-and-patterns.spec.ts docs/xray/test-plan-traceability.md tests/xray/xray-metadata.json
-  git commit -m "test: add Playwright E2E tests and Xray traceability for accurate speed and spin upgrade"
+  git add src/core/ballPatterns.json src/core/ballPatterns.ts src/core/knownPatternSolver.ts src/core/types.ts src/core/ballPhysics.ts src/core/cameraConfig.ts src/core/bleCodec.ts src/components/CameraView.tsx tests/unit docs/xray/test-plan-traceability.md tests/xray/xray-metadata.json
+  git commit -m "feat: read spin from a known dot pattern when few dots are visible"
   ```
