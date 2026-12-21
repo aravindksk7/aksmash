@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { computeCalibration, scaleCalibration } from '../../src/core/calibration';
 import { analyzeNativeStroke } from '../../src/core/strokeAnalyzer';
+import { defaultIntrinsics } from '../../src/core/cameraGeometry';
 import { idealSamples, realisticCalibration } from '../support/syntheticBall';
 
 // The same framing as realisticCalibration(), placed on the 640x360 calibration canvas.
@@ -29,7 +30,7 @@ describe('native stroke analysis', () => {
   });
 
   const stroke = (speedMs: number) => ({
-    samples: idealSamples({ rps: 60, axis: [0, 0, -1], fps: 240, speedMs }),
+    samples: idealSamples({ rps: 60, axis: [0, 0, -1], fps: 240, speedMs, lens: defaultIntrinsics(1920, 1080) }),
     frameWidth: 1920,
     frameHeight: 1080,
     fps: 240,

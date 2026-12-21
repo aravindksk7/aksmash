@@ -44,7 +44,7 @@ export type RestingBall = RestingBallReading;
 export type CaptureOptions = CaptureSettings & { fps: number; tracking: boolean };
 
 /** What the camera really delivers, reported once a second. */
-export type CaptureStats = { measuredFps: number; iso: number; tooDark: boolean };
+export type CaptureStats = { measuredFps: number; iso: number; tooDark: boolean; flickerDetected?: boolean };
 
 export type CaptureState = { state: 'running' | 'interrupted' | 'error'; message?: string };
 

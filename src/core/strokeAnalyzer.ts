@@ -1,6 +1,7 @@
 import { analyzeTrajectory } from './ballPhysics';
 import { ITTF_BALL_RADIUS_M, scaleCalibration } from './calibration';
-import type { BallFrameSample, CalibrationProfile, NativeStroke, ShotKind, ShotTelemetry } from './types';
+import { defaultIntrinsics } from './cameraGeometry';
+import type { BallFrameSample, CalibrationProfile, CameraModel, NativeStroke, ShotKind, ShotTelemetry } from './types';
 
 const MIN_SAMPLES = 6;
 /** A close-up ball crosses the picture in fewer frames, but is unmistakable in each. */
@@ -100,7 +101,11 @@ export function analyzeNativeStroke(stroke: NativeStroke, calibration: Calibrati
   const flight = measuredSegment(stroke.samples, bounces, minSamples);
   const scaled = scaleCalibration(calibration, stroke.frameWidth, stroke.frameHeight);
   const cal = scaleToBall(flight, scaled);
-  const shot = analyzeTrajectory(flight, cal, stroke.fps, 'native-camera');
+  const camera: CameraModel = {
+    intrinsics: stroke.intrinsics ?? defaultIntrinsics(stroke.frameWidth, stroke.frameHeight),
+    gravity: stroke.gravity,
+  };
+  const shot = analyzeTrajectory(flight, cal, stroke.fps, 'native-camera', camera);
   if (!shot || shot.speedKmh < MIN_SPEED_KMH || shot.speedKmh > MAX_SPEED_KMH) return null;
   return { ...shot, shotKind: classifyShot(stroke.samples, bounces, scaled) };
 }

@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 plugin=native-plugins/aksmash-native
-build="mkdir -p /tmp/aksmash && swiftc -O -swift-version 5 $plugin/ios/Sources/AksmashNativePlugin/BallTracker.swift \
+core=$plugin/ios/Sources/AksmashNativePlugin
+build="mkdir -p /tmp/aksmash && swiftc -O -swift-version 5 $core/BallTracker.swift $core/CameraModel.swift $core/FlickerMeter.swift \
   $plugin/core-tests/main.swift -o /tmp/aksmash/core-tests && /tmp/aksmash/core-tests tests/fixtures/swift-strokes.json"
 
 if command -v swiftc >/dev/null; then

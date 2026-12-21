@@ -1,5 +1,5 @@
 import { computeCalibration } from '../../src/core/calibration';
-import type { BallFrameSample, CalibrationProfile, Point2D } from '../../src/core/types';
+import type { BallFrameSample, CalibrationProfile, CameraIntrinsics, Point2D } from '../../src/core/types';
 
 export type Vec3 = [number, number, number];
 
@@ -27,7 +27,10 @@ export function rotate(v: Vec3, axis: Vec3, angle: number): Vec3 {
   ];
 }
 
-/** Ideal dot observations of a 16-dot ball, optionally with a vertical acceleration in m/s². */
+/**
+ * Ideal dot observations of a 16-dot ball, optionally with a vertical acceleration in m/s². Seen straight on,
+ * or through `lens` as a camera sees it.
+ */
 export function idealSamples(opts: {
   rps: number;
   axis: Vec3;
@@ -35,6 +38,7 @@ export function idealSamples(opts: {
   frames?: number;
   speedMs?: number;
   ayMs2?: number;
+  lens?: CameraIntrinsics;
 }): BallFrameSample[] {
   const cal = realisticCalibration();
   const golden = Math.PI * (3 - Math.sqrt(5));
@@ -51,8 +55,16 @@ export function idealSamples(opts: {
     const yPx = 500 - 0.5 * (opts.ayMs2 ?? 0) * t * t * cal.pixelsPerMeter;
     const visible: Point2D[] = dots
       .map((d) => rotate(d, opts.axis, 2 * Math.PI * opts.rps * t))
-      .filter((d) => d[2] > 0.28)
-      .map((d) => ({ x: xPx + d[0] * R, y: yPx - d[1] * R }));
+      .flatMap((d) => {
+        if (!opts.lens) return d[2] > 0.28 ? [{ x: xPx + d[0] * R, y: yPx - d[1] * R }] : [];
+        // In ball radii: where the ball stands, then the dot on it.
+        const { fx, fy, cx, cy } = opts.lens;
+        const z = -fy / R;
+        const c: Vec3 = [((xPx - cx) / fx) * -z, ((yPx - cy) / fy) * z, z];
+        if (-(d[0] * c[0] + d[1] * c[1] + d[2] * c[2]) / Math.hypot(...c) < 0.28) return [];
+        const p = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+        return [{ x: cx - (fx * p[0]) / p[2], y: cy + (fy * p[1]) / p[2] }];
+      });
     return { timestampMs: t * 1000, xPx, yPx, radiusPx: R, dots: visible };
   });
 }

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { BleConnectionState, NativeStroke, RemoteCommand, SensorStatus, ShotTelemetry } from '../../src/core/types';
 import { generateSimulatedShot } from '../../src/core/ballSimulator';
 import { DEFAULT_CAMERA_CONFIG } from '../../src/core/cameraConfig';
+import { defaultIntrinsics } from '../../src/core/cameraGeometry';
 import { idealSamples } from '../support/syntheticBall';
 
 // Stands in for the iPhone plugins, which cannot run here.
@@ -67,7 +68,7 @@ const emit = {
   status: (s: SensorStatus) => act(async () => device.on.status(s as never)),
 };
 const stroke: NativeStroke = {
-  samples: idealSamples({ rps: 60, axis: [0, 0, -1], fps: 240, speedMs: 20 }),
+  samples: idealSamples({ rps: 60, axis: [0, 0, -1], fps: 240, speedMs: 20, lens: defaultIntrinsics(1920, 1080) }),
   frameWidth: 1920,
   frameHeight: 1080,
   fps: 240,

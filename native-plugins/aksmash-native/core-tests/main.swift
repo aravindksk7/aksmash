@@ -39,6 +39,29 @@ let scene: [UInt8] = {
     return px
 }()
 
+/// The lens every picture is drawn through: a phone's wide camera at 1080p.
+let focal = 1400.0
+let lens: [String: Any] = ["fx": focal, "fy": focal, "cx": Double(W) / 2, "cy": Double(H) / 2, "source": "calibrated"]
+
+/// Where a ball stands, in metres (+x right, +y up, +z towards the camera), if it is seen at this pixel with this radius.
+func position(x: Double, y: Double, radius: Double) -> V3 {
+    let z = focal * 0.02 / radius
+    return ((x - Double(W) / 2) / focal * z, -(y - Double(H) / 2) / focal * z, -z)
+}
+
+/// The point of the ball's surface a pixel shows, as a unit vector from its middle, or nil beside the ball.
+func surface(_ x: Double, _ y: Double, of ball: V3) -> V3? {
+    let c = (ball.0 / 0.02, ball.1 / 0.02, ball.2 / 0.02)
+    var d = ((x - Double(W) / 2) / focal, -(y - Double(H) / 2) / focal, -1.0)
+    let l = (d.0 * d.0 + d.1 * d.1 + 1).squareRoot()
+    d = (d.0 / l, d.1 / l, d.2 / l)
+    let along = d.0 * c.0 + d.1 * c.1 + d.2 * c.2
+    let inside = along * along - (c.0 * c.0 + c.1 * c.1 + c.2 * c.2) + 1
+    if inside < 0 { return nil }
+    let t = along - inside.squareRoot()
+    return (t * d.0 - c.0, t * d.1 - c.1, t * d.2 - c.2)
+}
+
 /// Conditions a hall adds to the ideal picture.
 var gain = 1.0  // under-exposure
 var grain = 0.0  // sensor noise, as a uniform +/- spread
@@ -53,14 +76,16 @@ func frame(ball: (x: Double, y: Double)?, spinAxis: V3 = (0, 0, -1), angle: Doub
         for y in max(0, Int(at.y) - 60)..<min(H, Int(at.y) + 60) { for x in max(0, Int(at.x) - 20)..<min(W, Int(at.x) + 20) { px[y * W + x] = 225 } }
     }
     guard let b = ball, b.x > 0 else { return exposed(px) }
-    let visible = dots ? pattern.map { rotate($0, spinAxis, angle) }.filter { $0.2 > 0.22 } : []
-    for y in max(0, Int(b.y - R) - 1)...min(H - 1, Int(b.y + R) + 1) {
-        for x in max(0, Int(b.x - R) - 1)...min(W - 1, Int(b.x + R) + 1) {
-            let dx = Double(x) - b.x, dy = Double(y) - b.y, d2 = (dx * dx + dy * dy) / (R * R)
-            if d2 > 1 { continue }
+    let marks = dots ? pattern.map { rotate($0, spinAxis, angle) } : []
+    let at = position(x: b.x, y: b.y, radius: R)
+    // Towards the edge of the picture a lens stretches the ball outwards.
+    let reach = R * 1.3 + 2
+    for y in max(0, Int(b.y - reach))...min(H - 1, Int(b.y + reach)) {
+        for x in max(0, Int(b.x - reach))...min(W - 1, Int(b.x + reach)) {
+            guard let p = surface(Double(x), Double(y), of: at) else { continue }
             noise = noise &* 1664525 &+ 1013904223
-            var v = 205 + 40 * (1 - d2).squareRoot() + Double((noise >> 16) % 9) - 4
-            for q in visible where hypot(dx - q.0 * R, dy + q.1 * R) <= 2.6 * size * (0.72 + 0.28 * q.2) { v = 25 }
+            var v = 205 + 40 * max(0, p.2) + Double((noise >> 16) % 9) - 4
+            for q in marks where p.0 * q.0 + p.1 * q.1 + p.2 * q.2 > cos(0.21) { v = 25 }
             px[y * W + x] = UInt8(max(0, min(255, v)))
         }
     }
@@ -128,7 +153,8 @@ for c in [
     check(s.allSatisfy { $0.dots.count >= 2 }, "sees dots in every frame")
     fixture.append([
         "name": c.name, "speedKmh": c.speedMs * 3.6, "spinRps": c.rps, "spinAxisDeg": c.axisDeg,
-        "stroke": ["samples": s.map { $0.dictionary }, "frameWidth": W, "frameHeight": H, "fps": 240],
+        "stroke": ["samples": s.map { $0.dictionary }, "frameWidth": W, "frameHeight": H, "fps": 240,
+                   "intrinsics": lens, "gravity": [0, -1, 0]],
     ])
 }
 
@@ -209,7 +235,7 @@ check(fly(makeTracker(), frames: 60) { _ in (-500, -500) }.isEmpty, "grain alone
 gain = 1; grain = 0; size = 2.5
 let near = fly(makeTracker(), frames: 16, rps: 50) { (300 + 15 * $0 * ppm * 2.5, 480) }
 check(near.count == 1 && near[0].count >= 14, "tracks a ball nearer than the table (got \(near.map { $0.count }))")
-check(near.first?.allSatisfy { abs($0.radiusPx / (R * 2.5) - 1) < 0.06 } ?? false, "measures its true size")
+check(near.first?.allSatisfy { abs($0.minorRadiusPx / (R * 2.5) - 1) < 0.06 } ?? false, "measures its true size")
 size = 1
 sleeve = { (x: 1500 - 3 * $0 * ppm, y: 420) }
 let shared = fly(makeTracker(), frames: 16, rps: 50, path: straight)
@@ -244,28 +270,26 @@ let netScene: [UInt8] = {
 }()
 
 /// Averages instants across the shutter time, as a sensor does, with the underside of the ball in shade.
-func netFrame(at s: Double, shutter: Double, axis: V3, rps: Double, path: (Double) -> (x: Double, y: Double)) -> [UInt8] {
+func netFrame(at s: Double, shutter: Double, axis: V3, rps: Double, path: (Double) -> V3) -> [UInt8] {
     var px = netScene
     let steps = 6
     let mid = path(s)
-    let reach = Int(nearR) + 30
-    let x0 = Int(mid.x) - reach, y0 = Int(mid.y) - reach
+    let reach = Int(nearR * 1.3) + 30
+    let x0 = Int(Double(W) / 2 - focal * mid.0 / mid.2) - reach, y0 = Int(Double(H) / 2 + focal * mid.1 / mid.2) - reach
     guard x0 < W, x0 + 2 * reach > 0, y0 >= 0, y0 + 2 * reach < H else { return px }
     var light = [Double](repeating: 0, count: 4 * reach * reach)
     func toLight(_ v: Double) -> Double { return pow(v / 255, 2.2) }
     for k in 0..<steps {
         let t = s + (Double(k) / Double(steps - 1) - 0.5) / shutter
         let b = path(t)
-        let visible = pattern.map { rotate($0, axis, 2 * .pi * rps * t) }.filter { $0.2 > 0.1 }
+        let marks = pattern.map { rotate($0, axis, 2 * .pi * rps * t) }
         for j in 0..<(2 * reach) {
             for i in 0..<(2 * reach) {
                 let x = x0 + i, y = y0 + j
-                let u = (Double(x) - b.x) / nearR, v = (b.y - Double(y)) / nearR, d2 = u * u + v * v
                 var luma = x >= 0 && x < W ? Double(netScene[y * W + x]) : 55
-                if d2 <= 1 {
-                    let z = (1 - d2).squareRoot()
-                    luma = 150 + 75 * max(0, 0.8 * v + 0.6 * z)  // lit from above
-                    for q in visible where u * q.0 + v * q.1 + z * q.2 > cos(0.0875) { luma = 40 }  // 3.5 mm dots
+                if let p = surface(Double(x), Double(y), of: b) {
+                    luma = 150 + 75 * max(0, 0.8 * p.1 + 0.6 * p.2)  // lit from above
+                    for q in marks where p.0 * q.0 + p.1 * q.1 + p.2 * q.2 > cos(0.0875) { luma = 40 }  // 3.5 mm dots
                 }
                 light[j * 2 * reach + i] += toLight(luma) / Double(steps)
             }
@@ -279,7 +303,7 @@ func netFrame(at s: Double, shutter: Double, axis: V3, rps: Double, path: (Doubl
     return px
 }
 
-let resting = netFrame(at: 0, shutter: 4000, axis: (0, 0, -1), rps: 0) { _ in (1010, 560) }
+let resting = netFrame(at: 0, shutter: 4000, axis: (0, 0, -1), rps: 0) { _ in position(x: 1010, y: 560, radius: nearR) }
 let found = resting.withUnsafeBufferPointer {
     BallTracker.findRestingBall(luma: $0.baseAddress!, width: W, height: H, bytesPerRow: W)
 }
@@ -317,8 +341,12 @@ for c in [
     let axis: V3 = (c.axis.0, c.axis.1 * cos(pitch) - c.axis.2 * sin(pitch), c.axis.1 * sin(pitch) + c.axis.2 * cos(pitch))
     let w = 2 * Double.pi * c.rps
     let lift = 0.5 * 1.2 * Double.pi * 0.0004 / (2 + c.speedMs / (w * 0.02)) * c.speedMs * c.speedMs / 0.0027
-    let ay = (9.81 - lift * c.axis.2) * cos(pitch)
-    let path = { (s: Double) in (x: -60 + c.speedMs * s * nearPpm, y: 420 + 0.5 * ay * s * s * nearPpm) }
+    let start = position(x: -60, y: 420, radius: nearR)
+    let path = { (s: Double) -> V3 in
+        // It falls straight down, which a camera looking down sees as down and away.
+        let fallen = 0.5 * (9.81 - lift * c.axis.2) * s * s
+        return (start.0 + c.speedMs * s, start.1 - fallen * cos(pitch), start.2 - fallen * sin(pitch))
+    }
     let n = Int(Double(W + 120) / (c.speedMs * nearPpm) * 240)
     var strokes: [[BallSample]] = []
     for f in 0..<(n + tail) {
@@ -331,7 +359,8 @@ for c in [
     check(s.allSatisfy { $0.dots.count >= 1 }, "sees dots in every frame (\(s.map { $0.dots.count }))")
     netFixture.append([
         "name": c.name, "speedKmh": c.speedMs * 3.6, "spinRps": c.rps, "spinAxisDeg": c.axisDeg,
-        "stroke": ["samples": s.map { $0.dictionary }, "frameWidth": W, "frameHeight": H, "fps": 240],
+        "stroke": ["samples": s.map { $0.dictionary }, "frameWidth": W, "frameHeight": H, "fps": 240,
+                   "intrinsics": lens, "gravity": [0, -cos(pitch), -sin(pitch)]],
     ])
 }
 if CommandLine.arguments.count > 1 && failures == 0 {
@@ -339,6 +368,54 @@ if CommandLine.arguments.count > 1 && failures == 0 {
     let data = try! JSONSerialization.data(withJSONObject: ["setup": setup, "strokes": netFixture] as [String: Any], options: [.sortedKeys])
     try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[1].replacingOccurrences(of: "swift-strokes", with: "swift-net-strokes")))
 }
+
+print("camera data")
+func near(_ a: [Double], _ b: [Double]) -> Bool { return zip(a, b).allSatisfy { abs($0 - $1) < 0.01 } }
+// CoreMotion measures along the phone: x to its right side and y to its top, held upright, z out of the screen.
+let s20 = sin(20 * Double.pi / 180), c20 = cos(20 * Double.pi / 180)
+for (name, hold, level, down, rolled) in [
+    ("landscape right", PictureOrientation.landscapeRight, (-1.0, 0.0, 0.0), (-c20, 0.0, -s20), (-c20, -s20, 0.0)),
+    ("landscape left", .landscapeLeft, (1.0, 0.0, 0.0), (c20, 0.0, -s20), (c20, s20, 0.0)),
+    ("portrait", .portrait, (0.0, -1.0, 0.0), (0.0, -c20, -s20), (s20, -c20, 0.0)),
+    ("upside down", .portraitUpsideDown, (0.0, 1.0, 0.0), (0.0, c20, -s20), (-s20, c20, 0.0)),
+] {
+    check(near(gravityInPicture(level, hold), [0, -1, 0]), "\(name): level")
+    check(near(gravityInPicture(down, hold), [0, -c20, -s20]), "\(name): looking 20 degrees down")
+    check(near(gravityInPicture(rolled, hold), [s20, -c20, 0]), "\(name): rolled 20 degrees clockwise")
+}
+let wide = 1423.0
+let good = LensIntrinsics.trusted((1450, 1450, 965, 535), width: 1920, height: 1080, fovFocal: wide)
+check(good.source == "calibrated" && good.fx == 1450 && good.cy == 535, "uses the lens data the camera gives")
+for (what, matrix) in [
+    ("no lens data", nil), ("a focal length for another picture size", (3000.0, 3000.0, 960.0, 540.0)),
+    ("a centre for a turned picture", (1450.0, 1450.0, 540.0, 960.0)), ("nonsense", (Double.nan, 0.0, 0.0, 0.0)),
+] as [(String, (Double, Double, Double, Double)?)] {
+    let k = LensIntrinsics.trusted(matrix, width: 1920, height: 1080, fovFocal: wide)
+    check(k.source == "fov" && k.fx == wide && k.fy == wide && k.cx == 960 && k.cy == 540, "falls back to the field of view for \(what)")
+}
+
+print("flicker")
+/// 24 pictures of 16 bands under a lamp that swings by `swing` peak to peak, read out from top to bottom.
+func lamp(hz: Double, swing: Double, phase: Double, fps: Double = 240) -> Bool? {
+    var meter = FlickerMeter()
+    var result: Bool?
+    for i in 0..<24 {
+        let bands = (0..<16).map { (b: Int) -> Double in
+            let time = Double(i) / fps + Double(b) / 16 * 0.0035
+            let wave = sin(2 * Double.pi * hz * time + phase)
+            return 100 * (1 + swing / 2 * wave)
+        }
+        result = meter.add(bands, fps: fps) ?? result
+    }
+    return result
+}
+for phase in stride(from: 0.0, to: 6.2, by: 0.7) {
+    check(lamp(hz: 100, swing: 0.3, phase: phase) == true, "sees 50 Hz mains flicker, phase \(phase)")
+    check(lamp(hz: 120, swing: 0.3, phase: phase) == true, "sees 60 Hz mains flicker, phase \(phase)")
+}
+check(lamp(hz: 100, swing: 0.05, phase: 1) == false, "a slight swing is not worth a warning")
+check(lamp(hz: 2, swing: 0.6, phase: 1) == false, "someone walking past is not flicker")
+check(lamp(hz: 100, swing: 0.3, phase: 1, fps: 120) == nil, "does not judge below 240 fps")
 
 print("performance")
 let t = makeTracker()

@@ -436,11 +436,19 @@ function fitVerticalAcceleration(samples: BallFrameSample[], cal: CalibrationPro
   return stdErr < 8 ? (2 * c[2]) / (span * span) / Math.cos(cal.pitchRad ?? 0) : null;
 }
 
-/** Turns a rotation seen by a camera that looks down by `pitch` into level table axes. */
-function levelAxis(v: Vec3, pitch: number): Vec3 {
-  const c = Math.cos(pitch);
-  const s = Math.sin(pitch);
-  return [v[0], v[1] * c + v[2] * s, v[2] * c - v[1] * s];
+/** Which way is down for a camera that looks down by `pitch` and is held level. */
+function gravityFromPitch(pitch: number): Vec3 {
+  return [0, -Math.cos(pitch), -Math.sin(pitch)];
+}
+
+/** Turns a rotation seen by the camera into level axes: across the picture, up, and towards the camera. */
+function levelAxis(v: Vec3, gravity: Vec3): Vec3 {
+  const up = scale3(gravity, -1);
+  const across = cross3(up, [0, 0, 1]);
+  const width = norm3(across);
+  if (width < 1e-3) return v; // Straight up or down: nothing is level.
+  const right = scale3(across, 1 / width);
+  return [dot3(v, right), dot3(v, up), dot3(v, cross3(right, up))];
 }
 
 /** Vertical Magnus acceleration (m/s², up positive) for a given spin. */
@@ -537,8 +545,8 @@ export function estimateSpinFromSamples(
     clamp(fit.score / 0.8, 0, 1) * clamp(fit.margin / 0.2, 0, 1) * clamp(fit.matched / 20, 0, 1);
 
   // Frames only show rotation modulo one turn: w and its long-way-round twin look identical.
-  const pitch = cal?.pitchRad ?? 0;
-  let omega = levelAxis(scale3(fit.w, 1 / dtSec), pitch);
+  const gravity = camera?.gravity ?? gravityFromPitch(cal?.pitchRad ?? 0);
+  let omega = levelAxis(scale3(fit.w, 1 / dtSec), gravity);
   const flightDirX = samples[samples.length - 1].xPx - samples[0].xPx;
   const angle = norm3(fit.w);
   const aliasRps = (2 * Math.PI - angle) / dtSec / (2 * Math.PI);
@@ -625,14 +633,15 @@ export function analyzeTrajectory(
   samples: BallFrameSample[],
   cal: CalibrationProfile,
   fps: number,
-  source: ShotSource
+  source: ShotSource,
+  camera?: CameraModel
 ): ShotTelemetry | null {
   if (samples.length < 2 || !cal.isValid) return null;
 
   const speed = computeSpeedMetrics(samples, cal);
   if (speed.speedMs <= 0.1) return null;
 
-  const spin = estimateSpinFromSamples(samples, fps, cal);
+  const spin = estimateSpinFromSamples(samples, fps, cal, camera);
   const power = computePowerMetrics(speed.speedMs, spinIsReadable(spin.confidence) ? spin.spinRps : null);
 
   return {

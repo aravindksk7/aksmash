@@ -23,5 +23,6 @@ describe('Swift capture to shot telemetry', () => {
     expect(Math.abs(shot.speedKmh - c.speedKmh) / c.speedKmh).toBeLessThan(0.03);
     expect(Math.abs(shot.spinRps - c.spinRps) / c.spinRps).toBeLessThan(0.05);
     expect(shot.spinType).toBe(c.name);
+    if (c.spinRps > 10) expect(Math.abs(((shot.spinAxisDeg - c.spinAxisDeg + 540) % 360) - 180)).toBeLessThan(10);
   });
 });

@@ -4,6 +4,7 @@ import CoreMotion
 import Capacitor
 import CoreImage
 import UIKit
+import simd
 
 /// Streams camera frames into `BallTracker` and hands finished strokes to the web app, which turns
 /// them into speed and spin. Session, tracker and settings are only touched on `visionQueue`; finished
@@ -41,6 +42,10 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
     private var previewInFlight = false
     private var statsStartMs: Double = 0
     private var statsFrames = 0
+    /// Whether the lamps flicker: checked over a tenth of a second, once in every report.
+    private var flicker = FlickerMeter()
+    private var flickerDetected = false
+    private var flickerChecked = false
     /// Where the lens is held, or nil to let it focus by itself.
     private var lensPosition: Float?
     /// A ball setup in progress: the sightings so far and how many more frames to look at.
@@ -159,6 +164,9 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
                         self.isTracking = tracking
                         self.lastPreviewMs = 0
                         self.statsStartMs = 0
+                        self.flicker.reset()
+                        self.flickerDetected = false
+                        self.flickerChecked = false
                         self.lastTrackingState = ""
                         call.resolve(["started": true, "actualFps": Int(self.actualFps)])
                     } catch {
@@ -236,7 +244,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
         device.unlockForConfiguration()
     }
 
-    private func searchForBall(_ pixelBuffer: CVPixelBuffer) {
+    private func searchForBall(_ pixelBuffer: CVPixelBuffer, from sampleBuffer: CMSampleBuffer) {
         guard var search = ballSearch, search.framesLeft > 0 else { return }
         search.framesLeft -= 1
         // Every few frames, so that the sightings span enough time to show the ball is lying still.
@@ -262,21 +270,12 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
                 return
             }
             let down = min(1, max(-1, -gravity.z))
-            // The format's field of view gives the lens's focal length in pixels, and with the ball's 20 mm
-            // radius, how far away the ball is. Distortion correction crops the picture, so it sees less.
-            var fieldOfView = 0.0
-            if let device = activeDevice {
-                let format = device.activeFormat
-                let degrees = device.isGeometricDistortionCorrectionEnabled
-                    ? format.geometricDistortionCorrectedVideoFieldOfView : format.videoFieldOfView
-                fieldOfView = Double(degrees) * .pi / 180
-            }
-            // The field of view spans the picture's long side, whichever way the phone is held.
-            let longSide = Double(max(CVPixelBufferGetWidthOfPlane(pixelBuffer, 0), CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)))
-            let focalLengthPx = fieldOfView > 0 ? longSide / 2 / tan(fieldOfView / 2) : 0
+            // With the ball's 20 mm radius, the lens tells how far away the ball is.
+            let lens = lensIntrinsics(sampleBuffer, width: CVPixelBufferGetWidthOfPlane(pixelBuffer, 0),
+                                      height: CVPixelBufferGetHeightOfPlane(pixelBuffer, 0))
             ballSearch = nil
             tracker.reset()
-            search.call.resolve([
+            var reading: [String: Any] = [
                 "xPx": search.sightings.reduce(0) { $0 + $1.xPx } / n,
                 "yPx": search.sightings.reduce(0) { $0 + $1.yPx } / n,
                 "radiusPx": search.sightings.reduce(0) { $0 + $1.minorRadiusPx } / n,
@@ -284,13 +283,48 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
                 "frameWidth": CVPixelBufferGetWidthOfPlane(pixelBuffer, 0),
                 "frameHeight": CVPixelBufferGetHeightOfPlane(pixelBuffer, 0),
                 "lensPosition": Double(lensPosition ?? 0.5),
-                "focalLengthPx": focalLengthPx,
+                "focalLengthPx": lens?.fx ?? 0,
                 // Gravity along the lens tells how far the camera looks down.
                 "pitchRad": asin(down),
-            ])
+            ]
+            if let lens = lens { reading["lensSource"] = lens.source }
+            search.call.resolve(reading)
         } else if search.framesLeft == 0 {
             failBallSearch("No ball found in the circle. Rest it still on the table, clear of the white lines. If it looks small, move the phone closer; if it looks dark, add light.")
         }
+    }
+
+    /// The lens for a frame, or nil when the camera tells nothing about it.
+    private func lensIntrinsics(_ sampleBuffer: CMSampleBuffer, width: Int, height: Int) -> LensIntrinsics? {
+        guard let device = activeDevice else { return nil }
+        // Distortion correction crops the picture, so it sees less.
+        let format = device.activeFormat
+        let degrees = device.isGeometricDistortionCorrectionEnabled
+            ? format.geometricDistortionCorrectedVideoFieldOfView : format.videoFieldOfView
+        guard degrees > 0 else { return nil }
+        // The field of view spans the picture's long side, whichever way the phone is held.
+        let fovFocal = Double(max(width, height)) / 2 / tan(Double(degrees) * .pi / 360)
+
+        var matrix: (Double, Double, Double, Double)?
+        if let data = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_CameraIntrinsicMatrix, attachmentModeOut: nil) as? Data,
+           data.count >= MemoryLayout<matrix_float3x3>.size {
+            let m = data.withUnsafeBytes { $0.loadUnaligned(as: matrix_float3x3.self) }
+            matrix = (Double(m.columns.0.x), Double(m.columns.1.y), Double(m.columns.2.x), Double(m.columns.2.y))
+        }
+        return LensIntrinsics.trusted(matrix, width: width, height: height, fovFocal: fovFocal)
+    }
+
+    /// Which way is down in the picture, or nil while the phone's tilt is unknown.
+    private func pictureGravity() -> [Double]? {
+        guard let g = motion.deviceMotion?.gravity else { return nil }
+        let orientation: PictureOrientation
+        switch videoOutput.connection(with: .video)?.videoOrientation {
+        case .landscapeLeft: orientation = .landscapeLeft
+        case .portrait: orientation = .portrait
+        case .portraitUpsideDown: orientation = .portraitUpsideDown
+        default: orientation = .landscapeRight
+        }
+        return gravityInPicture((g.x, g.y, g.z), orientation)
     }
 
     private func failBallSearch(_ message: String) {
@@ -320,7 +354,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
     private func readSettings(_ call: CAPPluginCall) {
         shutterDenominator = max(120, call.getInt("shutterDenominator") ?? shutterDenominator)
         if ballSearch == nil { lensPosition = call.getDouble("lensPosition").map { Float($0) } }
-        if let mode = call.getString("ballMarkingsMode") { tracker.tracksDots = mode == "spinsight-dotted" }
+        if let mode = call.getString("ballMarkingsMode") { tracker.tracksDots = mode != "standard-plain" }
         guard let cal = call.getObject("calibration"),
               let pixelsPerMeter = cal["pixelsPerMeter"] as? Double,
               let tableYpx = cal["tableYpx"] as? Double,
@@ -380,6 +414,11 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
         videoOutput.setSampleBufferDelegate(self, queue: visionQueue)
         guard captureSession.canAddOutput(videoOutput) else { throw CameraError("Video frames are not available.") }
         captureSession.addOutput(videoOutput)
+        if let connection = videoOutput.connection(with: .video) {
+            // Stabilization moves the picture about, and the camera then does not describe its lens.
+            if connection.isVideoStabilizationSupported { connection.preferredVideoStabilizationMode = .off }
+            if connection.isCameraIntrinsicMatrixDeliverySupported { connection.isCameraIntrinsicMatrixDeliveryEnabled = true }
+        }
     }
 
     private func applyManualExposure(device: AVCaptureDevice) {
@@ -423,9 +462,43 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
             "measuredFps": Int((Double(statsFrames) * 1000 / elapsed).rounded()),
             "iso": Int(device.iso),
             "tooDark": tooDark,
+            "flickerDetected": flickerDetected,
         ])
         statsStartMs = timeMs
         statsFrames = 0
+        flickerChecked = false
+    }
+
+    /// Measures the lamps once between reports, while no ball is in the picture.
+    private func checkFlicker(_ pixelBuffer: CVPixelBuffer) {
+        guard !flickerChecked else { return }
+        if tracker.isTracking {
+            flicker.reset()
+            return
+        }
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return }
+        let luma = base.assumingMemoryBound(to: UInt8.self)
+        let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+        let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+        let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+        // The sensor reads the picture line by line, so a band of few rows is one moment in time.
+        let bands = (0..<FlickerMeter.bandCount).map { band -> Double in
+            let y = (2 * band + 1) * height / (2 * FlickerMeter.bandCount)
+            var sum = 0, count = 0
+            for row in [y - 2, y, y + 2] {
+                for x in stride(from: 0, to: width, by: 16) {
+                    sum += Int(luma[row * bytesPerRow + x])
+                    count += 1
+                }
+            }
+            return Double(sum) / Double(count)
+        }
+        if let verdict = flicker.add(bands, fps: actualFps) {
+            flickerDetected = verdict
+            flickerChecked = true
+        }
     }
 
     /// Must run on the main thread.
@@ -458,8 +531,9 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
         guard wantsCapture, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let timeMs = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer)) * 1000
 
-        if isTracking { track(pixelBuffer, timeMs: timeMs) }
-        searchForBall(pixelBuffer)
+        if isTracking { track(pixelBuffer, timeMs: timeMs, from: sampleBuffer) }
+        searchForBall(pixelBuffer, from: sampleBuffer)
+        checkFlicker(pixelBuffer)
         reportStats(timeMs: timeMs)
 
         // Frequent pictures while placing markers, occasional ones while capturing.
@@ -470,7 +544,7 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
         }
     }
 
-    private func track(_ pixelBuffer: CVPixelBuffer, timeMs: Double) {
+    private func track(_ pixelBuffer: CVPixelBuffer, timeMs: Double, from sampleBuffer: CMSampleBuffer) {
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return }
@@ -489,13 +563,18 @@ public class AKSmashCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDat
             // A whole flight is hundreds of samples; converting them for the web view can take longer than
             // the 4 ms between frames, so it happens off the camera queue, in order.
             let fps = Int(actualFps)
+            let lens = lensIntrinsics(sampleBuffer, width: width, height: height)
+            let gravity = pictureGravity()
             strokeQueue.async {
-                self.notifyListeners("strokeDetected", data: [
+                var data: [String: Any] = [
                     "samples": stroke.map { $0.dictionary },
                     "frameWidth": width,
                     "frameHeight": height,
                     "fps": fps,
-                ])
+                ]
+                if let lens = lens { data["intrinsics"] = lens.dictionary }
+                if let gravity = gravity { data["gravity"] = gravity }
+                self.notifyListeners("strokeDetected", data: data)
             }
         }
 

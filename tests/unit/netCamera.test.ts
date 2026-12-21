@@ -21,6 +21,7 @@ describe('net camera', () => {
     expect(Math.abs(shot.speedKmh / c.speedKmh - 1)).toBeLessThan(0.05);
     expect(Math.abs(shot.spinRps - c.spinRps)).toBeLessThan(Math.max(2, c.spinRps * 0.05));
     expect(shot.spinType).toBe(c.name);
+    if (c.spinRps > 10) expect(Math.abs(((shot.spinAxisDeg - c.spinAxisDeg + 540) % 360) - 180)).toBeLessThan(10);
     // A flat smash is too quick to be sure about; it may be marked uncertain.
     if (c.spinRps > 10) expect(shot.confidence).toBeGreaterThan(0.7);
   });

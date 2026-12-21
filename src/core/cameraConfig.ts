@@ -1,5 +1,5 @@
 import { computeCalibration, ITTF_BALL_RADIUS_M } from './calibration';
-import type { BallMarkingsMode, CalibrationProfile, Point2D } from './types';
+import type { BallMarkingsMode, CalibrationProfile, CameraIntrinsics, Point2D } from './types';
 
 /** Calibration markers are placed on a canvas of this size, whatever the camera resolution is. */
 export const CALIBRATION_FRAME = { width: 640, height: 360 };
@@ -21,6 +21,8 @@ export type BallSetup = {
   distanceM?: number;
   /** Farthest the ball can be for its dots to be read. */
   dotRangeM?: number;
+  /** Whether the lens was reported by the camera or worked out from its field of view. */
+  lensSource?: CameraIntrinsics['source'];
   /** Where the phone stood, and when (Unix ms): a setup is only good for as long as the phone stays put. */
   placement?: CameraPlacement;
   measuredAt?: number;
@@ -48,6 +50,11 @@ export const DEFAULT_CAMERA_CONFIG: CameraConfig = {
   },
 };
 
+/** Whether the ball has markings that spin can be read from. */
+export function hasDots(mode: BallMarkingsMode): boolean {
+  return mode !== 'standard-plain';
+}
+
 export function isCameraConfig(value: unknown): value is CameraConfig {
   const c = value as CameraConfig | null;
   const isPoint = (p: Point2D | undefined) => Number.isFinite(p?.x) && Number.isFinite(p?.y);
@@ -62,7 +69,6 @@ export function isCameraConfig(value: unknown): value is CameraConfig {
   );
 }
 
-/** Moves a measurement from camera pixels onto the calibration canvas. */
 /** Below this radius in camera pixels the dot finder cannot read a ball's markings. */
 export const MIN_DOT_RADIUS_PX = 13;
 
@@ -71,19 +77,23 @@ export type RestingBallReading = BallSetup & {
   frameHeight: number;
   /** Lens focal length in camera pixels; absent from older apps. */
   focalLengthPx?: number;
+  /** Where the focal length came from. */
+  lensSource?: CameraIntrinsics['source'];
 };
 
+/** Moves a measurement from camera pixels onto the calibration canvas. */
 export function ballSetupFrom(ball: RestingBallReading): BallSetup {
   const { width, height } = CALIBRATION_FRAME;
   if (Math.abs((ball.frameWidth * height) / (ball.frameHeight * width) - 1) > 0.02) {
     throw new Error('Hold the phone in landscape and set up again.');
   }
   const k = width / ball.frameWidth;
-  const { pitchRad, lensPosition, dotsSeen, focalLengthPx } = ball;
+  const { pitchRad, lensPosition, dotsSeen, focalLengthPx, lensSource } = ball;
   const setup: BallSetup = { xPx: ball.xPx * k, yPx: ball.yPx * k, radiusPx: ball.radiusPx * k, pitchRad, lensPosition, dotsSeen };
   if (focalLengthPx && focalLengthPx > 0 && ball.radiusPx > 0) {
     setup.distanceM = round2((focalLengthPx * ITTF_BALL_RADIUS_M) / ball.radiusPx);
     setup.dotRangeM = round2((focalLengthPx * ITTF_BALL_RADIUS_M) / MIN_DOT_RADIUS_PX);
+    if (lensSource) setup.lensSource = lensSource;
   }
   return setup;
 }
@@ -95,7 +105,7 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
  * the focus on it. A close-up has no other scale and needs it whatever the ball.
  */
 export function needsBallSetup(config: CameraConfig): boolean {
-  return config.placement === 'net' || config.ballMarkingsMode === 'spinsight-dotted';
+  return config.placement === 'net' || hasDots(config.ballMarkingsMode);
 }
 
 export type BallSetupAdvice = { ready: boolean; tooFar: boolean; message: string };
@@ -113,7 +123,7 @@ export function ballSetupAdvice(config: CameraConfig): BallSetupAdvice {
     };
   }
   const away = setup.distanceM !== undefined ? `Ball ${setup.distanceM.toFixed(2)} m away. ` : '';
-  const dotted = config.ballMarkingsMode === 'spinsight-dotted';
+  const dotted = hasDots(config.ballMarkingsMode);
   if (dotted && setup.distanceM !== undefined && setup.dotRangeM !== undefined && setup.distanceM > setup.dotRangeM) {
     return {
       ready: true,
