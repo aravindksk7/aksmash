@@ -70,7 +70,7 @@ export function isCameraConfig(value: unknown): value is CameraConfig {
 }
 
 /** Below this radius in camera pixels the dot finder cannot read a ball's markings. */
-export const MIN_DOT_RADIUS_PX = 13;
+export const MIN_DOT_RADIUS_PX = 10;
 
 export type RestingBallReading = BallSetup & {
   frameWidth: number;

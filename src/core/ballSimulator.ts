@@ -1,6 +1,6 @@
 import { computePowerMetrics, magnusVertical } from './ballPhysics';
 import { ITTF_BALL_RADIUS_M } from './calibration';
-import { directionToCamera } from './cameraGeometry';
+import { defaultIntrinsics, directionToCamera, surfacePoint } from './cameraGeometry';
 import type { BallFrameSample, CalibrationProfile, CameraIntrinsics, ShotTelemetry, SpinType } from './types';
 
 type Vec3 = [number, number, number];
@@ -93,7 +93,8 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
   const startY = Math.min(cal.tableYpx - ballRadiusPx - 20, height * 0.52);
 
   const frames: SyntheticFrame[] = [];
-  const dotRadiusPx = Math.max(2.6, ballRadiusPx * 0.125);
+  const dotCos = Math.cos(Math.max(2.6 / ballRadiusPx, 0.125));
+  const lens = defaultIntrinsics(width, height);
 
   for (let f = 0; f < frameCount; f++) {
     const tSec = f / fps;
@@ -111,43 +112,29 @@ export function renderSyntheticBallSequence(params: SyntheticSequenceParams): {
       rgba[idx + 3] = 255;
     }
 
-    // Project visible dots onto front hemisphere in screen space
-    const projectedDots: Array<{ x: number; y: number; r: number }> = [];
-    for (const d of dots3D) {
-      const rot = rotateVec(d, spinAxis, angle);
-      if (rot[2] > 0.22) {
-        projectedDots.push({
-          x: cx + rot[0] * ballRadiusPx,
-          y: cy - rot[1] * ballRadiusPx,
-          r: dotRadiusPx * (0.72 + 0.28 * rot[2]),
-        });
-      }
-    }
+    const turned = dots3D.map((d) => rotateVec(d, spinAxis, angle));
 
     // Rasterize ball disc + interior dots
-    const minX = Math.max(0, Math.floor(cx - ballRadiusPx - 2));
-    const maxX = Math.min(width - 1, Math.ceil(cx + ballRadiusPx + 2));
-    const minY = Math.max(0, Math.floor(cy - ballRadiusPx - 2));
-    const maxY = Math.min(height - 1, Math.ceil(cy + ballRadiusPx + 2));
+    // Towards the edge of the picture a lens stretches the ball outwards.
+    const reach = ballRadiusPx * 1.25 + 2;
+    const minX = Math.max(0, Math.floor(cx - reach));
+    const maxX = Math.min(width - 1, Math.ceil(cx + reach));
+    const minY = Math.max(0, Math.floor(cy - reach));
+    const maxY = Math.min(height - 1, Math.ceil(cy + reach));
 
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
-        const dx = x - cx;
-        const dy = y - cy;
-        const dist2 = dx * dx + dy * dy;
-        if (dist2 <= ballRadiusPx * ballRadiusPx) {
-          const z = Math.sqrt(Math.max(0, 1 - dist2 / (ballRadiusPx * ballRadiusPx)));
+        const p = surfacePoint({ x, y }, { x: cx, y: cy }, ballRadiusPx, lens);
+        if (p) {
           // Crisp bright white table tennis ball with subtle sphere shading
-          const shade = Math.round(215 + 40 * z);
+          const shade = Math.round(215 + 40 * Math.max(0, p[2]));
           let r = shade;
           let g = shade;
           let b = shade;
 
           // Check dark Spinsight dot occlusion
-          for (const dot of projectedDots) {
-            const ddx = x - dot.x;
-            const ddy = y - dot.y;
-            if (ddx * ddx + ddy * ddy <= dot.r * dot.r) {
+          for (const d of turned) {
+            if (p[0] * d[0] + p[1] * d[1] + p[2] * d[2] >= dotCos) {
               r = 14;
               g = 18;
               b = 26;

@@ -26,7 +26,8 @@ describe('Synthetic ball simulator & RGBA pixel frame tracker (AKS-5)', () => {
     const d = detectBallAndDotsInRgba(f.rgba, W, H, { expectedRadiusPx: cal.ballRadiusPx });
     expect(d.found).toBe(true);
     expect(Math.hypot(d.xPx - f.centerX, d.yPx - f.centerY)).toBeLessThan(1);
-    expect(d.radiusPx).toBeCloseTo(cal.ballRadiusPx, 0);
+    expect(Math.abs(d.minorRadiusPx! / cal.ballRadiusPx - 1)).toBeLessThan(0.03);
+    expect(d.sharp).toBe(true);
     expect(d.dots.length).toBeGreaterThanOrEqual(3);
   });
 
@@ -72,7 +73,12 @@ describe('Synthetic ball simulator & RGBA pixel frame tracker (AKS-5)', () => {
           if (f.rgba[i] === 13) f.rgba.set([240, 240, 240, 255], i);
         }
     }
-    expect(processFrameSequence(frames, cal, 240).shot!.speedKmh).toBeCloseTo(50, 0);
+    const { samples, shot } = processFrameSequence(frames, cal, 240);
+    expect(shot!.speedKmh).toBeCloseTo(50, 0);
+    const sure = samples.filter((s) => s.sharp);
+    // The line splits the ball in two, so the first frames only see part of it, and say so.
+    expect(sure.length).toBeGreaterThanOrEqual(5);
+    for (const s of sure) expect(Math.abs(s.minorRadiusPx! / cal.ballRadiusPx - 1)).toBeLessThan(0.03);
   });
 
   it('generates realistic preset simulated shots', () => {

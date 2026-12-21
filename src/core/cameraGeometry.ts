@@ -35,22 +35,27 @@ export function viewingBasis(ballCenter: Point2D, k: CameraIntrinsics): { ex: Ve
 }
 
 /**
- * Where on the ball a dot sits, as a unit vector in camera axes: the point where the line of sight through
- * the dot first meets the ball. `radiusPx` is the ball's radius free of motion blur. Null off the ball or
- * on its rim.
+ * The point of the ball seen at a pixel, as a unit vector in camera axes: where the line of sight first meets
+ * the ball. `radiusPx` is the ball's radius free of motion blur. Null off the ball.
  */
-export function projectDotToWorldSphere(dot: Point2D, ballCenter: Point2D, radiusPx: number, k: CameraIntrinsics): Vec3 | null {
+export function surfacePoint(pixel: Point2D, ballCenter: Point2D, radiusPx: number, k: CameraIntrinsics): Vec3 | null {
   if (!(radiusPx > 0)) return null;
   const ray = (p: Point2D): Vec3 => [(p.x - k.cx) / k.fx, -(p.y - k.cy) / k.fy, -1];
   // Lengths in ball radii, so the ball's real size does not matter.
   const depth = k.fy / radiusPx;
   const c = ray(ballCenter).map((v) => v * depth) as Vec3;
-  const d = normalize(ray(dot));
+  const d = normalize(ray(pixel));
   const along = d[0] * c[0] + d[1] * c[1] + d[2] * c[2];
   const inside = along * along - (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) + 1;
   if (inside < 0) return null;
   const t = along - Math.sqrt(inside);
-  const p: Vec3 = [t * d[0] - c[0], t * d[1] - c[1], t * d[2] - c[2]];
+  return [t * d[0] - c[0], t * d[1] - c[1], t * d[2] - c[2]];
+}
+
+/** Where on the ball a dot sits, or null off the ball or on its rim, where a pixel of error matters too much. */
+export function projectDotToWorldSphere(dot: Point2D, ballCenter: Point2D, radiusPx: number, k: CameraIntrinsics): Vec3 | null {
+  const p = surfacePoint(dot, ballCenter, radiusPx, k);
+  if (!p) return null;
   const facing = directionToCamera(ballCenter, k);
   return p[0] * facing[0] + p[1] * facing[1] + p[2] * facing[2] >= MIN_FACING ? p : null;
 }

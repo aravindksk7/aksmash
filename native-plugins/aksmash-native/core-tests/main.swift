@@ -270,11 +270,13 @@ let netScene: [UInt8] = {
 }()
 
 /// Averages instants across the shutter time, as a sensor does, with the underside of the ball in shade.
-func netFrame(at s: Double, shutter: Double, axis: V3, rps: Double, path: (Double) -> V3) -> [UInt8] {
-    var px = netScene
+/// `dot` is the angle a dot's radius spans, `glare` over-exposes the ball, and `hidden` marks pixels in front of it.
+func netFrame(at s: Double, shutter: Double, axis: V3, rps: Double, scene: [UInt8] = netScene, dot: Double = 0.0875,
+              glare: Double = 1, hidden: ((Int, Int) -> Bool)? = nil, path: (Double) -> V3) -> [UInt8] {
+    var px = scene
     let steps = 6
     let mid = path(s)
-    let reach = Int(nearR * 1.3) + 30
+    let reach = Int(-focal * 0.02 / mid.2 * 1.3) + 30
     let x0 = Int(Double(W) / 2 - focal * mid.0 / mid.2) - reach, y0 = Int(Double(H) / 2 + focal * mid.1 / mid.2) - reach
     guard x0 < W, x0 + 2 * reach > 0, y0 >= 0, y0 + 2 * reach < H else { return px }
     var light = [Double](repeating: 0, count: 4 * reach * reach)
@@ -286,12 +288,14 @@ func netFrame(at s: Double, shutter: Double, axis: V3, rps: Double, path: (Doubl
         for j in 0..<(2 * reach) {
             for i in 0..<(2 * reach) {
                 let x = x0 + i, y = y0 + j
-                var luma = x >= 0 && x < W ? Double(netScene[y * W + x]) : 55
-                if let p = surface(Double(x), Double(y), of: b) {
-                    luma = 150 + 75 * max(0, 0.8 * p.1 + 0.6 * p.2)  // lit from above
-                    for q in marks where p.0 * q.0 + p.1 * q.1 + p.2 * q.2 > cos(0.0875) { luma = 40 }  // 3.5 mm dots
+                var luma = x >= 0 && x < W ? Double(scene[y * W + x]) : 55
+                var amount = toLight(luma)
+                if hidden?(x, y) != true, let p = surface(Double(x), Double(y), of: b) {
+                    luma = glare * (150 + 75 * max(0, 0.8 * p.1 + 0.6 * p.2))  // lit from above
+                    for q in marks where p.0 * q.0 + p.1 * q.1 + p.2 * q.2 > cos(dot) { luma = 40 }  // 3.5 mm dots, unless told otherwise
+                    amount = toLight(luma)
                 }
-                light[j * 2 * reach + i] += toLight(luma) / Double(steps)
+                light[j * 2 * reach + i] += amount / Double(steps)
             }
         }
     }
@@ -367,6 +371,105 @@ if CommandLine.arguments.count > 1 && failures == 0 {
     let setup: [String: Any] = ["xPx": 1010 / 3.0, "yPx": 560 / 3.0, "radiusPx": nearR / 3, "pitchRad": pitch]
     let data = try! JSONSerialization.data(withJSONObject: ["setup": setup, "strokes": netFixture] as [String: Any], options: [.sortedKeys])
     try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[1].replacingOccurrences(of: "swift-strokes", with: "swift-net-strokes")))
+}
+
+print("ball edges and dots")
+/// Flies a ball and gives each sample with the radius and dots it should have measured.
+func measure(_ name: String, radius: Double, frames: Int, rps: Double = 40, shutter: Double = 2000, scene: [UInt8] = netScene, dot: Double = 0.0875,
+             glare: Double = 1, hidden: ((Int, Int) -> Bool)? = nil, path: @escaping (Double) -> (x: Double, y: Double))
+    -> [(sample: BallSample, center: (x: Double, y: Double), dots: [(x: Double, y: Double)])] {
+    let t = BallTracker()
+    t.calibration = TrackerCalibration(pixelsPerMeter: radius / 0.06, tableYpx: 200, tiltAngleRad: 0, ballRadiusPx: radius / 3, frameWidth: 640, isValid: true)
+    for i in 0..<10 { _ = feed(t, scene, i) }
+    let at = { (s: Double) -> V3 in let p = path(s); return position(x: p.x, y: p.y, radius: radius) }
+    var stroke: [BallSample] = []
+    for f in 0..<(frames + tail) {
+        let px = f < frames ? netFrame(at: Double(f) / 240, shutter: shutter, axis: (0, 0, -1), rps: rps, scene: scene, dot: dot, glare: glare, hidden: hidden, path: at) : scene
+        if let s = feed(t, px, 10 + f), s.count > stroke.count { stroke = s }
+    }
+    check(stroke.count >= frames - 2, "\(name): follows the ball (\(stroke.count) of \(frames) frames)")
+    return stroke.map { sample in
+        let s = sample.timestampMs / 1000 - 10.0 / 240, c = at(s)
+        let toCamera = (c.0 * c.0 + c.1 * c.1 + c.2 * c.2).squareRoot()
+        let dots = pattern.map { rotate($0, (0, 0, -1), 2 * .pi * rps * s) }
+            .filter { -($0.0 * c.0 + $0.1 * c.1 + $0.2 * c.2) / toCamera > 0.1 }
+            .map { d -> (x: Double, y: Double) in
+                let q = (c.0 + 0.02 * d.0, c.1 + 0.02 * d.1, c.2 + 0.02 * d.2)
+                return (Double(W) / 2 - focal * q.0 / q.2, Double(H) / 2 + focal * q.1 / q.2)
+            }
+        return (sample, path(s), dots)
+    }
+}
+/// The largest radius error, as a share of the true radius, leaving out the one worst frame.
+func radiusError(_ seen: [(sample: BallSample, center: (x: Double, y: Double), dots: [(x: Double, y: Double)])], _ radius: Double) -> Double {
+    let errors = seen.map { abs($0.sample.minorRadiusPx / radius - 1) }.sorted()
+    return errors.count > 1 ? errors[errors.count - 2] : 1
+}
+func percent(_ v: Double) -> String { return String(format: "%.1f%%", v * 100) }
+
+// 8 m/s along the diagonal. The six instants drawn, 1.4 px apart, make a smear of 8.6 px.
+let slant = 8 * 1800 / 2.0.squareRoot()
+let diagonal = measure("diagonal", radius: 36, frames: 16) { (500 + slant * $0, 200 + slant * $0) }
+check(radiusError(diagonal, 36) < 0.015, "diagonal: radius within 1.5% (\(percent(radiusError(diagonal, 36))))")
+check(diagonal.allSatisfy { hypot($0.sample.xPx - $0.center.x, $0.sample.yPx - $0.center.y) < 1 }, "diagonal: center within 1 px, the white line it crosses included")
+check(diagonal.dropFirst().allSatisfy { abs(($0.sample.blurLengthPx ?? 0) - 8.6) < 2.5 }, "diagonal: measures the smear (\(diagonal.map { ($0.sample.blurLengthPx ?? -1).rounded() }))")
+check(diagonal.allSatisfy { $0.sample.dots.count >= 3 }, "diagonal: finds dots (\(diagonal.map { $0.sample.dots.count }))")
+
+for r in [11.0, 14.0] {
+    // Across the table: 12 m/s, with the bigger dots of the marking jig.
+    let far = measure("radius \(Int(r))", radius: r, frames: 20, dot: 0.15) { (400 + 12 * r / 0.02 * $0, 400 + 40 * $0) }
+    check(radiusError(far, r) < 0.03, "radius \(Int(r)): within 3% (\(percent(radiusError(far, r))))")
+    let right = far.map { f in f.sample.dots.filter { d in f.dots.contains { hypot($0.x - d.x, $0.y - d.y) < 0.12 * r + 0.5 } }.count }
+    let wrong = zip(far, right).map { $0.sample.dots.count - $1 }
+    check(right.allSatisfy { $0 >= 3 }, "radius \(Int(r)): finds at least 3 dots in each frame (\(right))")
+    check(wrong.allSatisfy { $0 <= 1 }, "radius \(Int(r)): and no more than one false one (\(wrong))")
+}
+
+// Its top touches the net tape, which ends at row 150.
+let grazing = measure("net tape", radius: 36, frames: 14) { (300 + 8 * 1800 * $0, 182) }
+check(radiusError(grazing, 36) < 0.03, "net tape: radius within 3% (\(percent(radiusError(grazing, 36))))")
+
+// A pale wall behind an over-exposed ball leaves little contrast. Cutting at a fixed step above the wall finds
+// only the brightest middle of the ball.
+let wall = [UInt8](repeating: 205, count: W * H)
+let pale = measure("pale wall", radius: 16, frames: 20, shutter: 1000, scene: wall, dot: 0.13, glare: 1.5) { (400 + 5 * 800 * $0, 400 + 300 * $0) }
+check(radiusError(pale, 16) < 0.04, "pale wall: radius within 4% (\(percent(radiusError(pale, 16))))")
+check(pale.allSatisfy { $0.sample.dots.count >= 2 }, "pale wall: finds dots (\(pale.map { $0.sample.dots.count }))")
+
+// Over-exposed: the sensor clips at white, so the ball gives more light than its picture shows, and half of
+// what the picture shows lies well inside its edge.
+let clipped = measure("over-exposed", radius: 16, frames: 20, shutter: 1000, dot: 0.13, glare: 1.8) { (400 + 5 * 800 * $0, 400 + 300 * $0) }
+check(radiusError(clipped, 16) < 0.05, "over-exposed: radius within 5% (\(percent(radiusError(clipped, 16))))")
+check(clipped.allSatisfy { $0.sample.dots.count >= 2 }, "over-exposed: finds dots (\(clipped.map { $0.sample.dots.count }))")
+
+// The lower third is behind the net: its size cannot be measured properly, and the sample says so.
+let covered = measure("half hidden", radius: 36, frames: 14, hidden: { _, y in y > 412 }) { (300 + 8 * 1800 * $0, 400) }
+check(covered.allSatisfy { !$0.sample.sharp }, "half hidden: marks its size as unsure")
+check(diagonal.dropFirst().allSatisfy { $0.sample.sharp }, "diagonal: is sure of its size")
+
+// Real frames, with the dots marked by eye.
+var withoutEdge = 0, measured: [[String: Any]] = []
+let crops = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "tests/fixtures/real-ball-crops.json"))) as! [String: Any]
+for (i, frame) in (crops["frames"] as! [[String: Any]]).enumerated() {
+    let side = crops["size"] as! Int, pixels = [UInt8](Data(base64Encoded: frame["luma"] as! String)!)
+    let marked = frame["dots"] as! [[Double]], rim = frame["rimDots"] as! [[Double]]
+    pixels.withUnsafeBufferPointer {
+        let image = Luma(base: $0.baseAddress!, width: side, height: side, bytesPerRow: side, chroma: nil, chromaBytesPerRow: 0)
+        guard let ball = BallMeasure.edge(image, x: 32, y: 32, radius: 15, heading: (1, 0)) else { withoutEdge += 1; measured.append([:]); return }
+        let dots = BallMeasure.dots(image, x: ball.x, y: ball.y, radius: ball.radius, blurLength: ball.blurLength, heading: (1, 0))
+        measured.append(["x": ball.x, "y": ball.y, "radius": ball.radius, "dots": dots.map { [$0.x, $0.y] }])
+        let missed = marked.filter { m in !dots.contains { hypot($0.x - m[0], $0.y - m[1]) < 1.8 } }
+        let extra = dots.filter { d in !(marked + rim).contains { hypot(d.x - $0[0], d.y - $0[1]) < 3 } }
+        check(ball.radius > 14 && ball.radius < 17, "real ball \(i): radius \(ball.radius)")
+        check(missed.isEmpty, "real ball \(i): finds the marked dots (missed \(missed))")
+        check(extra.count <= 1, "real ball \(i): and no others (\(extra))")
+    }
+}
+check(withoutEdge <= 1, "real balls: finds the edge of all but one (\(withoutEdge))")
+if CommandLine.arguments.count > 1 && failures == 0 {
+    // The TypeScript twin of BallMeasure has to give the same answers.
+    let data = try! JSONSerialization.data(withJSONObject: measured, options: [.sortedKeys])
+    try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[1].replacingOccurrences(of: "swift-strokes", with: "swift-ball-crops")))
 }
 
 print("camera data")

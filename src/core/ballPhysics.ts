@@ -478,11 +478,20 @@ export function spinWindow(samples: BallFrameSample[]): BallFrameSample[] {
   return samples.slice(start, start + SPIN_WINDOW_FRAMES);
 }
 
+/**
+ * The ball's radius in each frame, free of motion blur. Where its edge was unclear, the frames that are sure
+ * know better, if there are enough of them.
+ */
+export function crossRadius(samples: BallFrameSample[]): (s: BallFrameSample) => number {
+  const own = (s: BallFrameSample) => s.minorRadiusPx ?? s.radiusPx;
+  const sure = samples.filter((s) => s.sharp).map(own).sort((a, b) => a - b);
+  return (s) => (s.sharp === false && sure.length >= 3 ? sure[Math.floor(sure.length / 2)] : own(s));
+}
+
 /** Without a camera model every ball is taken as seen straight on. */
-function dotView(s: BallFrameSample, camera?: CameraModel): DotView {
+function dotView(s: BallFrameSample, radiusPx: number, camera?: CameraModel): DotView {
   const center = { x: s.xPx, y: s.yPx };
   if (camera) {
-    const radiusPx = s.minorRadiusPx ?? s.radiusPx;
     return {
       dots: s.dots.flatMap((d): Vec3[] => {
         const p = projectDotToWorldSphere(d, center, radiusPx, camera.intrinsics);
@@ -526,7 +535,8 @@ export function estimateSpinFromSamples(
   if (dtSec <= 0) return unknown;
 
   const window = spinWindow(samples);
-  const views = window.map((s) => dotView(s, camera));
+  const radiusOf = crossRadius(samples);
+  const views = window.map((s) => dotView(s, radiusOf(s), camera));
   const frames: FramePair[] = [];
   for (let i = 0; i < window.length; i++) {
     for (let j = i + 1; j < window.length; j++) {

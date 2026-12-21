@@ -42,6 +42,10 @@ export type BallFrameSample = {
   radiusPx: number;
   /** Across its shorter side, which motion blur does not lengthen. */
   minorRadiusPx?: number;
+  /** How far the ball moved while the shutter was open. */
+  blurLengthPx?: number;
+  /** Whether its edge was clear enough to trust its size. Absent from older apps. */
+  sharp?: boolean;
   dots: Point2D[];
 };
 

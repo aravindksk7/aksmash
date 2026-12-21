@@ -1,4 +1,4 @@
-import { analyzeTrajectory } from './ballPhysics';
+import { analyzeTrajectory, crossRadius } from './ballPhysics';
 import { ITTF_BALL_RADIUS_M, scaleCalibration } from './calibration';
 import { defaultIntrinsics } from './cameraGeometry';
 import type { BallFrameSample, CalibrationProfile, CameraModel, NativeStroke, ShotKind, ShotTelemetry } from './types';
@@ -34,7 +34,7 @@ export function longestFlight(samples: BallFrameSample[], fps: number): BallFram
  */
 export function scaleToBall(samples: BallFrameSample[], cal: CalibrationProfile): CalibrationProfile {
   if (samples.length === 0 || !cal.isValid) return cal;
-  const radii = samples.map((s) => s.minorRadiusPx ?? s.radiusPx).sort((a, b) => a - b);
+  const radii = samples.map(crossRadius(samples)).sort((a, b) => a - b);
   const radiusPx = radii[Math.floor(radii.length / 2)];
   const ratio = radiusPx / cal.ballRadiusPx;
   if (!cal.scaleFromBall && ratio > 0.75 && ratio < 1.35) return cal;

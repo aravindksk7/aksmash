@@ -201,7 +201,7 @@ describe('setting up with the dotted ball', () => {
   it('measures how far away the ball is and how far its dots can be read', () => {
     const setup = ballSetupFrom({ ...reading, focalLengthPx: 1440 });
     expect(setup.distanceM).toBe(1.2);
-    expect(setup.dotRangeM).toBe(2.22);
+    expect(setup.dotRangeM).toBe(2.88);
     expect(setup.radiusPx).toBe(8);
     expect(ballSetupFrom(reading).distanceM).toBeUndefined();
   });
@@ -223,11 +223,11 @@ describe('setting up with the dotted ball', () => {
   });
 
   it('says when the ball is too far for its dots, and gives the distance', () => {
-    const far = ballSetupFrom({ ...reading, radiusPx: 10, focalLengthPx: 1440 });
+    const far = ballSetupFrom({ ...reading, radiusPx: 8, focalLengthPx: 1440 });
     const advice = ballSetupAdvice({ ...DEFAULT_CAMERA_CONFIG, ballSetup: far });
     expect(advice.tooFar).toBe(true);
-    expect(advice.message).toContain('2.88 m away');
-    expect(advice.message).toContain('2.22 m');
+    expect(advice.message).toContain('3.60 m away');
+    expect(advice.message).toContain('2.88 m');
     const near = ballSetupAdvice({ ...DEFAULT_CAMERA_CONFIG, ballSetup: ballSetupFrom({ ...reading, focalLengthPx: 1440 }) });
     expect(near).toMatchObject({ ready: true, tooFar: false });
     expect(near.message).toContain('1.20 m away');

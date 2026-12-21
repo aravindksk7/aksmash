@@ -1,4 +1,7 @@
+import { findDots, measureEdge } from './ballMeasure';
 import { analyzeTrajectory } from './ballPhysics';
+import { MIN_DOT_RADIUS_PX } from './cameraConfig';
+import { defaultIntrinsics } from './cameraGeometry';
 import type { BallFrameSample, CalibrationProfile, Point2D, ShotSource, ShotTelemetry } from './types';
 
 export type FrameDetectionResult = {
@@ -6,6 +9,10 @@ export type FrameDetectionResult = {
   xPx: number;
   yPx: number;
   radiusPx: number;
+  minorRadiusPx?: number;
+  blurLengthPx?: number;
+  /** Whether the edge was clear enough to trust the size. */
+  sharp?: boolean;
   dots: Point2D[];
 };
 
@@ -14,6 +21,8 @@ export type DetectionOptions = {
   expectedRadiusPx?: number;
   /** Per-pixel luma of the empty scene. Pixels no brighter than it are treated as backdrop. */
   background?: Uint8Array;
+  /** The ball in the frames just before, which tell where it is going. */
+  earlier?: BallFrameSample[];
 };
 
 const NOT_FOUND: FrameDetectionResult = { found: false, xPx: 0, yPx: 0, radiusPx: 0, dots: [] };
@@ -131,7 +140,46 @@ export function detectBallAndDotsInRgba(
   const cy = (ball.minY + ball.maxY) / 2;
   const radiusPx = (ball.maxX - ball.minX + ball.maxY - ball.minY + 2) / 4;
 
-  // Pass 2: segment connected dark dots inside the ball
+  const width0 = ball.maxX - ball.minX + 1;
+  const height0 = ball.maxY - ball.minY + 1;
+  const minor = Math.min(width0, height0) / 2;
+  const coarse = { x: cx, y: cy, radius: minor };
+  const earlier = options.earlier ?? [];
+  const last = earlier.at(-1);
+  const before = earlier.at(-2);
+  const headingTo = (p: Point2D): Point2D => {
+    const move = last ? Math.hypot(p.x - last.xPx, p.y - last.yPx) : 0;
+    if (move > 1) return { x: (p.x - last!.xPx) / move, y: (p.y - last!.yPx) / move };
+    return width0 >= height0 ? { x: 1, y: 0 } : { x: 0, y: 1 };
+  };
+  const image = { width, height, at: (x: number, y: number) => lumaAt(rgba, (y * width + x) * 4) };
+  const { background } = options;
+  const backdrop = (x: number, y: number) =>
+    background![Math.max(0, Math.min(height - 1, Math.round(y))) * width + Math.max(0, Math.min(width - 1, Math.round(x)))];
+  const measure = (start: typeof coarse) => measureEdge(image, start, headingTo(start), background && backdrop);
+  let edge: ReturnType<typeof measureEdge> = null;
+  // A line or tape behind the ball can leave only part of it standing out. Look for the rest of it where the
+  // flight should have got to.
+  if (before && last?.sharp && minor < 0.9 * last.minorRadiusPx!) {
+    edge = measure({ x: 2 * last.xPx - before.xPx, y: 2 * last.yPx - before.yPx, radius: last.minorRadiusPx! });
+  }
+  edge ??= measure(coarse);
+  const heading = headingTo(edge ?? coarse);
+  const seen = {
+    found: true,
+    xPx: edge?.x ?? cx,
+    yPx: edge?.y ?? cy,
+    radiusPx: Math.max(radiusPx, edge?.radius ?? 0),
+    minorRadiusPx: edge?.radius ?? minor,
+    blurLengthPx: edge?.blurLength,
+    sharp: edge !== null,
+  };
+  if (seen.minorRadiusPx >= MIN_DOT_RADIUS_PX) {
+    const at = { x: seen.xPx, y: seen.yPx, radius: seen.minorRadiusPx };
+    return { ...seen, dots: findDots(image, at, edge?.blurLength ?? Math.max(0, 4 * (radiusPx - minor)), heading) };
+  }
+
+  // Pass 2, for a ball too small for that: segment connected dark dots inside the ball
   const searchMinX = Math.max(0, Math.floor(cx - radiusPx));
   const searchMaxX = Math.min(width - 1, Math.ceil(cx + radiusPx));
   const searchMinY = Math.max(0, Math.floor(cy - radiusPx));
@@ -205,13 +253,7 @@ export function detectBallAndDotsInRgba(
     }
   }
 
-  return {
-    found: true,
-    xPx: cx,
-    yPx: cy,
-    radiusPx,
-    dots,
-  };
+  return { ...seen, dots };
 }
 
 export function processFrameSequence(
@@ -225,11 +267,17 @@ export function processFrameSequence(
 
   const samples: BallFrameSample[] = [];
   for (const frame of frames) {
-    const det = detectBall(frame.rgba, frame.width, frame.height, cal.ballRadiusPx, background);
+    const det = detectBall(frame.rgba, frame.width, frame.height, cal.ballRadiusPx, background, samplesJustBefore(samples, frame.timestampMs));
     if (det.found) samples.push(toSample(det, frame.timestampMs));
   }
 
-  return { samples, shot: analyzeTrajectory(samples, cal, fps, source) };
+  const camera = frames.length > 0 ? { intrinsics: defaultIntrinsics(frames[0].width, frames[0].height) } : undefined;
+  return { samples, shot: analyzeTrajectory(samples, cal, fps, source, camera) };
+}
+
+/** The last two sightings of the ball, if they are recent. */
+export function samplesJustBefore(samples: BallFrameSample[], timestampMs: number): BallFrameSample[] {
+  return samples.slice(-2).filter((s) => timestampMs - s.timestampMs < 25);
 }
 
 /**
@@ -241,13 +289,15 @@ export function detectBall(
   width: number,
   height: number,
   expectedRadiusPx: number,
-  background: Uint8Array | null
+  background: Uint8Array | null,
+  earlier?: BallFrameSample[]
 ): FrameDetectionResult {
-  const plain = detectBallAndDotsInRgba(rgba, width, height, { expectedRadiusPx });
+  const plain = detectBallAndDotsInRgba(rgba, width, height, { expectedRadiusPx, earlier });
   if (plain.found || !background) return plain;
-  return detectBallAndDotsInRgba(rgba, width, height, { expectedRadiusPx, background });
+  return detectBallAndDotsInRgba(rgba, width, height, { expectedRadiusPx, background, earlier });
 }
 
 export function toSample(det: FrameDetectionResult, timestampMs: number): BallFrameSample {
-  return { timestampMs, xPx: det.xPx, yPx: det.yPx, radiusPx: det.radiusPx, dots: det.dots };
+  const { found: _, ...measured } = det;
+  return { timestampMs, ...measured };
 }

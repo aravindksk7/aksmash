@@ -1,6 +1,7 @@
 import { analyzeTrajectory } from './ballPhysics';
 import { scaleCalibration } from './calibration';
-import { accumulateBackground, detectBallAndDotsInRgba, toSample } from './frameTracker';
+import { defaultIntrinsics } from './cameraGeometry';
+import { accumulateBackground, detectBallAndDotsInRgba, samplesJustBefore, toSample } from './frameTracker';
 import { longestFlight } from './strokeAnalyzer';
 import type { BallFrameSample, CalibrationProfile, ShotTelemetry } from './types';
 
@@ -60,6 +61,7 @@ export async function analyzeVideo(
       const det = detectBallAndDotsInRgba(await readFrame(i), width, height, {
         expectedRadiusPx: cal.ballRadiusPx,
         background,
+        earlier: samplesJustBefore(samples, (i * 1000) / fps),
       });
       if (det.found) samples.push(toSample(det, (i * 1000) / fps));
       onProgress?.((i + 1) / count);
@@ -71,7 +73,7 @@ export async function analyzeVideo(
       throw new Error(`The clip has fewer than ${fps} frames per second. Pick its real capture rate.`);
     }
     return {
-      shot: flight.length > 0 ? analyzeTrajectory(flight, cal, fps, 'video-lab') : null,
+      shot: flight.length > 0 ? analyzeTrajectory(flight, cal, fps, 'video-lab', { intrinsics: defaultIntrinsics(width, height) }) : null,
       framesRead: count,
       ballFrames: flight.length,
     };
