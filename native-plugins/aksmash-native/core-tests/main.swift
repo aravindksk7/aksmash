@@ -245,6 +245,22 @@ let shared = fly(makeTracker(), frames: 16, rps: 50, path: straight)
 check(shared.count == 1 && shared[0].count >= 14, "follows the ball while a sleeve moves (got \(shared.map { $0.count }))")
 check(fly(makeTracker(), frames: 40) { _ in (-500, -500) }.isEmpty, "a moving sleeve is not a ball")
 sleeve = nil
+// A hand, sleeve or racquet edge can be as big and bright as the ball, with folds dark enough to pass for
+// dots. It has no clean round outline, and changes shape as it moves.
+func rag(_ i: Int, _ x: Double, _ y: Double) -> [UInt8] {
+    var px = scene
+    for py in Int(y - 2 * R)...Int(y + 2 * R) {
+        for x1 in Int(x - 2 * R)...Int(x + 2 * R) {
+            let dx = Double(x1) - x, dy = Double(py) - y, turn = atan2(dy, dx)
+            let edge = R * (1.05 + 0.3 * sin(3 * turn + Double(i) * 0.4) + 0.12 * sin(7 * turn - Double(i)))
+            if hypot(dx, dy) < edge { px[py * W + x1] = abs(dx + dy / 2) < 2 ? 40 : 200 }
+        }
+    }
+    return px
+}
+let waved = makeTracker()
+let waves = (0..<(60 + tail)).compactMap { i in feed(waved, i < 60 ? rag(i, 400 + 12 * Double(i), 420) : scene, 10 + i) }
+check(waves.isEmpty, "a hand or racquet with folds in it is not a ball (got \(waves.map { $0.count }))")
 let skin = [UInt8](repeating: 0, count: W * H / 2).enumerated().map { $0.offset % 2 == 0 ? UInt8(105) : UInt8(155) }
 let white = [UInt8](repeating: 128, count: W * H / 2)
 func flyTinted(_ chroma: [UInt8]) -> Int {
@@ -445,9 +461,9 @@ let clipped = measure("over-exposed", radius: 16, frames: 20, shutter: 1000, dot
 check(radiusError(clipped, 16) < 0.05, "over-exposed: radius within 5% (\(percent(radiusError(clipped, 16))))")
 check(clipped.allSatisfy { $0.sample.dots.count >= 2 }, "over-exposed: finds dots (\(clipped.map { $0.sample.dots.count }))")
 
-// The lower third is behind the net: its size cannot be measured properly, and the sample says so.
-let covered = measure("half hidden", radius: 36, frames: 14, hidden: { _, y in y > 412 }) { (300 + 8 * 1800 * $0, 400) }
-check(covered.allSatisfy { !$0.sample.sharp }, "half hidden: marks its size as unsure")
+// Half-way along, the lower third goes behind the net: its size cannot be measured properly, and the sample says so.
+let covered = measure("half hidden", radius: 36, frames: 14, hidden: { x, y in y > 412 && x > 700 }) { (300 + 8 * 1800 * $0, 400) }
+check(covered.filter { $0.sample.xPx > 740 }.allSatisfy { !$0.sample.sharp }, "half hidden: marks its size as unsure")
 check(diagonal.dropFirst().allSatisfy { $0.sample.sharp }, "diagonal: is sure of its size")
 
 // Real frames, with the dots marked by eye.
@@ -529,6 +545,32 @@ let busy = (0..<10).map { frame(ball: (500 + Double($0) * 40, 480), angle: Doubl
 let t0 = Date()
 for i in 0..<240 { _ = feed(t, busy[i % 10], 100 + i) }
 print(String(format: "  %.2f ms per frame (budget 4.17 ms at 240 fps)", Date().timeIntervalSince(t0) * 1000 / 240))
+
+/// Someone close by in a patterned shirt: many large bright outlines, all moving.
+func crowd(_ i: Int, ball: (x: Double, y: Double)?) -> [UInt8] {
+    var px = frame(ball: ball, angle: Double(i) * 0.6)
+    for k in 0..<50 {
+        let x = 10 + (k % 17) * 111 + (i * 7) % 60, y = [20, 140, 620][k / 17] + (i * 5) % 40, side = 80 + k % 20
+        for a in 0..<side { for b in 0..<4 {
+            px[(y + b) * W + x + a] = 200
+            px[(y + side - b) * W + x + a] = 200
+            px[(y + a) * W + x + b] = 200
+            px[(y + a) * W + x + side - b] = 200
+        } }
+    }
+    return px
+}
+let shirts = (0..<40).map { crowd($0, ball: (300 + Double($0) * 30, 480)) }
+let past = makeTracker()
+var seenPast: [[BallSample]] = []
+let t1 = Date()
+for i in 0..<40 { if let stroke = feed(past, shirts[i], 10 + i) { seenPast.append(stroke) } }
+let crowdMs = Date().timeIntervalSince(t1) * 1000 / 40
+for i in 0..<tail { if let stroke = feed(past, scene, 50 + i) { seenPast.append(stroke) } }
+print(String(format: "  %.2f ms per frame with someone close by", crowdMs))
+// Half the budget: a phone also has the picture to receive and the app to run.
+check(crowdMs < 2.08, "keeps up with 240 fps with someone close by")
+check(seenPast.count == 1 && seenPast[0].count >= 36, "follows the ball past someone close by (got \(seenPast.map { $0.count }))")
 
 if CommandLine.arguments.count > 1 && failures == 0 {
     let data = try! JSONSerialization.data(withJSONObject: fixture, options: [.sortedKeys])

@@ -82,6 +82,12 @@ public final class BallTracker {
     /// time a ball in flight falls at least 7 cm.
     private let restMs = 250.0
     private let maxSpeedMs = 45.0
+    /// Pixels looked at closely in one frame. Someone walking past breaks into dozens of large shapes; looking
+    /// at them all takes longer than the time between frames, and the camera then skips frames.
+    private let maxInspectedPixels = 120_000
+    /// Share of a flight in which the outline has to be clear and round. Balls filmed on an iPhone reach 0.53
+    /// or more, even smeared by a slow shutter; hands, clothes and reflections mostly stay below 0.25.
+    private let minSharpShare = 0.35
 
     // Slowly adapting backdrop on a coarse grid, 8-bit fixed point.
     private var background: [Int32] = []
@@ -134,7 +140,7 @@ public final class BallTracker {
 
         let image = Luma(base: luma, width: width, height: height, bytesPerRow: bytesPerRow,
                          chroma: chroma, chromaBytesPerRow: chromaBytesPerRow)
-        return track(findBalls(image, radius: radius), image: image, ppm: ppm, timestampMs: timestampMs)
+        return track(findBalls(image, radius: radius, timestampMs: timestampMs), image: image, ppm: ppm, timestampMs: timestampMs)
     }
 
     // MARK: - Detection
@@ -156,7 +162,7 @@ public final class BallTracker {
         var heading: BallMeasure.Point = (1, 0)
     }
 
-    private func findBalls(_ image: Luma, radius: Double) -> [Candidate] {
+    private func findBalls(_ image: Luma, radius: Double, timestampMs: Double) -> [Candidate] {
         let step = max(1, min(4, Int(radius / 3)))
         let gw = image.width / step, gh = image.height / step
         if background.count != gw * gh || step != stride {
@@ -196,7 +202,13 @@ public final class BallTracker {
         // A lighting change lights up everything; wait for the backdrop to settle.
         guard hits.count < gw * gh / 20 else { return [] }
 
-        var found: [Candidate] = []
+        let expected: [(x: Double, y: Double, radius: Double)] = tracks.compactMap { track in
+            guard track.isMoving, track.samples.count >= 4 else { return nil }
+            let last = track.samples[track.samples.count - 1], before = track.samples[track.samples.count - 2]
+            let k = (timestampMs - last.timestampMs) / max(0.1, last.timestampMs - before.timestampMs)
+            return (last.xPx + (last.xPx - before.xPx) * k, last.yPx + (last.yPx - before.yPx) * k, last.radiusPx)
+        }
+        var shapes: [(cx: Int, cy: Int, reach: Int, excess: Int, oddness: Double)] = []
         var stack: [Int] = []
         let largest = image.height / 4 / step
         for start in hits where mask[start] == 1 {
@@ -216,8 +228,21 @@ public final class BallTracker {
             if box.width > largest || box.height > largest { continue }
             let cx = (box.minX + box.maxX) * step / 2, cy = (box.minY + box.maxY) * step / 2
             let reach = max(box.width, box.height) * step * 3 / 4 + 2 * step
-            let excess = box.sum / box.count
-            if let ball = refine(image, cx: cx, cy: cy, reach: reach, excess: excess, radius: radius) { found.append(ball) }
+            let size = Double((box.width + box.height) * step) / 4
+            // Something large that is mostly holes, or long and thin, is not a ball come close.
+            if size > 2 * radius, Double(box.count) < 0.45 * Double(box.width * box.height)
+                || max(box.width, box.height) > 2 * min(box.width, box.height) { continue }
+            let followed = expected.contains { hypot(Double(cx) - $0.x, Double(cy) - $0.y) < 2 * $0.radius }
+            shapes.append((cx, cy, reach, box.sum / box.count, followed ? -1 : abs(log(size / radius))))
+        }
+        // What is already being followed and then the most ball-sized, so that the ball is not what gets left out.
+        shapes.sort { $0.oddness < $1.oddness }
+        var found: [Candidate] = []
+        var inspected = 0
+        for s in shapes {
+            inspected += (2 * s.reach + 1) * (2 * s.reach + 1)
+            if inspected > maxInspectedPixels { break }
+            if let ball = refine(image, cx: s.cx, cy: s.cy, reach: s.reach, excess: s.excess, radius: radius) { found.append(ball) }
         }
         return found
     }
@@ -232,14 +257,12 @@ public final class BallTracker {
         guard w > 4, h > 4 else { return nil }
 
         var window = [UInt8](repeating: 0, count: w * h)
+        let columns = (0..<w).map { min(gridWidth - 1, (x0 + $0 + stride / 2) / stride) }
         for y in 0..<h {
-            let gy = min(gridHeight - 1, (y0 + y + stride / 2) / stride)
+            let row = min(gridHeight - 1, (y0 + y + stride / 2) / stride) * gridWidth
             for x in 0..<w {
                 let value = image.at(x0 + x, y0 + y)
-                let gx = min(gridWidth - 1, (x0 + x + stride / 2) / stride)
-                if value >= ballLuma && value - Int(background[gy * gridWidth + gx] >> 8) >= edge {
-                    window[y * w + x] = 1
-                }
+                if value >= ballLuma && value - Int(background[row + columns[x]] >> 8) >= edge { window[y * w + x] = 1 }
             }
         }
         var best = Box(), blob: [Int] = []
@@ -574,6 +597,8 @@ public final class BallTracker {
     private func flight(_ track: Track) -> [BallSample]? {
         guard !track.reported, track.isMoving,
               track.samples.count >= (track.samples[0].radiusPx >= closeUpRadius ? closeUpSamples : minSamples) else { return nil }
+        let sharp = track.samples.filter { $0.sharp }.count
+        guard Double(sharp) >= minSharpShare * Double(track.samples.count) else { return nil }
         // A person or other clutter crossing the picture shows no round markings. When dots are being
         // tracked, a flight the dot finder never saw dots on is not the ball, so it is dropped rather than
         // called out. (A plain-ball session tracks for speed only and has no dots to judge by.)

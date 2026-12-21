@@ -18,6 +18,9 @@ const MAX_HEMISPHERE_R2 = 0.96;
 const MAX_PLAUSIBLE_SPIN_RPS = 150;
 const MAX_FAST_BALL_SPIN_RPS = 190;
 const FAST_BALL_MS = 10;
+/** Below this speed a ball's surface cannot go round much faster than the ball flies. */
+const SLOW_BALL_MS = 8;
+const MAX_SLOW_SPIN_RATIO = 1.8;
 /** Two spins must curve the ball this differently, and one fit this many times better, to tell them apart. */
 const MIN_CURVE_DIFFERENCE_MS2 = 10;
 const MIN_CURVE_RATIO = 2.5;
@@ -592,10 +595,13 @@ export function estimateSpinFromSamples(
     const spins = { direct: omega, alias: scale3(omega, 1 - (2 * Math.PI) / angle) };
     let settled = settleByCurve(samples, spins, gravity, cal, camera);
     const plausible = () => {
-      if (aliasRps <= MAX_PLAUSIBLE_SPIN_RPS) return true;
+      if (!camera && !cal) return aliasRps <= MAX_PLAUSIBLE_SPIN_RPS;
+      const speedMs = camera ? speedOf(samples, camera, cal) : computeSpeedMetrics(samples, cal!).speedMs;
       // A ball whose speed is unknown may be a fast one.
-      const speedMs = camera ? speedOf(samples, camera, cal) : cal ? computeSpeedMetrics(samples, cal).speedMs : 0;
-      return speedMs === null || speedMs >= FAST_BALL_MS;
+      if (speedMs === null || speedMs >= FAST_BALL_MS) return true;
+      const ratio = (rps: number) => (2 * Math.PI * rps * ITTF_BALL_RADIUS_M) / speedMs;
+      if (speedMs < SLOW_BALL_MS && ratio(aliasRps) > MAX_SLOW_SPIN_RATIO && ratio(angle / dtSec / (2 * Math.PI)) <= MAX_SLOW_SPIN_RATIO) return false;
+      return aliasRps <= MAX_PLAUSIBLE_SPIN_RPS;
     };
     if (plausible()) {
       if (!settled && camera && afterBounce.length > 0) {

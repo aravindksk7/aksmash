@@ -55,6 +55,13 @@ export function magnusCoeff(speedMs: number, omegaRadS: number): number {
   );
 }
 
+/** The most the air can push a ball sideways at this speed, whatever its spin, in m/s². */
+export function maxMagnusAcceleration(speedMs: number): number {
+  let most = 0;
+  for (let rps = 10; rps <= 150; rps += 10) most = Math.max(most, Math.hypot(...magnusAcceleration([speedMs, 0, 0], [0, 0, 2 * Math.PI * rps])));
+  return most;
+}
+
 /** Sideways push of the spin, in m/s². */
 export function magnusAcceleration(v: Vec3, omega: Vec3): Vec3 {
   const k = (AIR_DENSITY * VOLUME_M3 * magnusCoeff(Math.hypot(...v), Math.hypot(...omega))) / ITTF_BALL_MASS_KG;

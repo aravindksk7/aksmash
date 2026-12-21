@@ -1,7 +1,7 @@
 import { analyzeTrajectory } from './ballPhysics';
 import { ITTF_BALL_RADIUS_M, scaleCalibration } from './calibration';
 import { defaultIntrinsics } from './cameraGeometry';
-import { crossRadius } from './flight3d';
+import { crossRadius, fallsLikeABall } from './flight3d';
 import type { BallFrameSample, CalibrationProfile, CameraModel, NativeStroke, ShotKind, ShotTelemetry } from './types';
 
 const MIN_SAMPLES = 6;
@@ -117,6 +117,7 @@ export function analyzeNativeStroke(stroke: NativeStroke, calibration: Calibrati
     intrinsics: stroke.intrinsics ?? defaultIntrinsics(stroke.frameWidth, stroke.frameHeight),
     gravity: stroke.gravity,
   };
+  if (!fallsLikeABall(flight, camera, cal)) return null;
   const after = cal.scaleFromBall ? [] : flightAfterBounce(stroke.samples, bounces, flight);
   const shot = analyzeTrajectory(flight, cal, stroke.fps, 'native-camera', camera, after);
   if (!shot || shot.speedKmh < MIN_SPEED_KMH || shot.speedKmh > MAX_SPEED_KMH) return null;

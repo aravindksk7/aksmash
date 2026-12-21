@@ -1,4 +1,4 @@
-import { aeroAcceleration } from './aerodynamics';
+import { aeroAcceleration, maxMagnusAcceleration } from './aerodynamics';
 import { ITTF_BALL_RADIUS_M, ITTF_NET_HEIGHT_M } from './calibration';
 import type { Vec3 } from './cameraGeometry';
 import type { BallFrameSample, CalibrationProfile, CameraModel, SpeedQuality } from './types';
@@ -283,6 +283,20 @@ export function measureVerticalAcceleration(
   const flight = fit(samples, camera, downFor(camera, cal), null);
   if (!flight || flight.stdErr > MAX_CURVE_ERROR_MS2) return null;
   return { value: flight.vertical, stdErr: flight.stdErr, velocity: flight.state.v };
+}
+
+/** How far off a real flight's vertical acceleration may be, on top of what the air can do. */
+const FALL_MARGIN_MS2 = 3;
+
+/**
+ * Whether the path is one a ball in the air could take: gravity pulls it down, and spin can only change that
+ * so much. A hand or racquet goes where it is moved. True when the flight is too short to tell.
+ */
+export function fallsLikeABall(samples: BallFrameSample[], camera: CameraModel, cal?: CalibrationProfile): boolean {
+  const curve = measureVerticalAcceleration(samples, camera, cal);
+  if (!curve) return true;
+  const lift = Math.abs(curve.value + GRAVITY_MS2);
+  return lift <= maxMagnusAcceleration(Math.hypot(...curve.velocity)) + FALL_MARGIN_MS2 + 3 * curve.stdErr;
 }
 
 /** Friction of a ball on a table, and the speed it keeps going up. */

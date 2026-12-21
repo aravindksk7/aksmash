@@ -222,6 +222,10 @@ $$\hat{e}_x = \text{normalize}\!\big((0, 1, 0) \times \hat{e}_z\big), \qquad \ha
 
 Where the table says to ignore an alias of up to 190 rps on a slow ball, the curve is still checked. If it clearly fits the alias, the speed may be misread, so `confidence ≤ 0.50`. A ball whose speed could not be fitted counts as fast.
 
+Below 8 m/s an alias is also ignored when the ball's surface would have to move more than 1.8 times as fast as the ball flies, as long as the direct reading does not. Without this, a phone that keeps only every other frame shows no spin at all on slow shots.
+
+**What counts as a ball.** A flight is dropped if its outline was clear and round in under 35% of its frames (`BallTracker.swift`), or if it does not fall as gravity and the strongest possible spin allow (`fallsLikeABall`).
+
 An alias is **settled** only by one of:
 
 1. **Vertical curve:** predictions differ by more than 10 m/s² and one fits more than 2.5× better. Measure the acceleration with a fit whose vertical acceleration is a **free parameter**. A fit that already assumes a spin cannot be used to test that spin.

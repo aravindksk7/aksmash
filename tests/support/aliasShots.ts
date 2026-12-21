@@ -10,7 +10,7 @@ export function tally(shot: Omit<PinholeShotOptions, 'seed' | 'distanceM'>, radi
   for (let seed = 1; seed <= SEEDS; seed++) {
     const { samples, intrinsics, gravity } = renderPinholeBallSamples({ distanceM: 0.75, ...shot, seed, airScale: seed % 2 ? 1.15 : 0.85 });
     const seen = samples.map((s) => ({ ...s, radiusPx: s.radiusPx * radiusBias, minorRadiusPx: s.minorRadiusPx! * radiusBias }));
-    const spin = estimateSpinFromSamples(seen, 240, undefined, { intrinsics, gravity });
+    const spin = estimateSpinFromSamples(seen, shot.fps ?? 240, undefined, { intrinsics, gravity });
     if (!spinIsReadable(spin.confidence)) continue;
     const ok = Math.abs(spin.spinRps / shot.spinRps - 1) < 0.1 && axisGap(spin.spinAxisDeg, shot.spinAxisDeg ?? 0) < 15;
     count[ok ? 'right' : 'wrong']++;
